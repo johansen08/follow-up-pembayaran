@@ -17,7 +17,14 @@ def main() -> None:
     ap.add_argument("--kirim", action="store_true", help="benar-benar kirim pesan (default dry-run)")
     ap.add_argument("--limit", type=int, default=0, help="maks. pesan per toko (0 = semua)")
     ap.add_argument("--pesan", default=PESAN_DEFAULT, help="ganti teks pesan")
+    ap.add_argument("--laporan-captcha", action="store_true",
+                    help="tampilkan ringkasan kemunculan captcha (data/log/captcha.jsonl) lalu keluar")
     args = ap.parse_args()
+
+    if args.laporan_captcha:
+        from .captcha_log import laporan
+        print(laporan())
+        return
 
     siapkan_folder()
     logs.aktifkan()

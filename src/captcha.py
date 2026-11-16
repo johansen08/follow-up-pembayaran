@@ -13,7 +13,7 @@ from __future__ import annotations
 import threading
 from typing import Callable
 
-from . import logs, notif
+from . import captcha_log, logs, notif
 
 CAPTCHA_SELECTOR = (
     'xpath://div[@id="captcha_container" '
@@ -72,9 +72,14 @@ class Pemantau:
 
     def _loop(self) -> None:
         tampil = False  # satu kali pemberitahuan per kemunculan, bukan tiap 5 detik
+        sejak = 0.0
         while not self._stop.wait(self._interval):
             try:
                 sekarang = self._cek(self._browser)
+                if sekarang and not tampil:
+                    sejak = captcha_log.catat_muncul(self._nama)
+                elif tampil and not sekarang:
+                    captcha_log.catat_hilang(self._nama, sejak)
                 if sekarang and not tampil:
                     print(f"\n[!] CAPTCHA terdeteksi di toko {self._nama}. Selesaikan di jendela Chrome.")
                     if self._hook:
