@@ -23,6 +23,20 @@ _FETCH_JS = (
 )
 
 
+def _ringkas(obj, batas: int = 300) -> str:
+    try:
+        teks = json.dumps(obj, ensure_ascii=False)
+    except (TypeError, ValueError):
+        teks = repr(obj)
+    return teks if len(teks) <= batas else teks[:batas] + "..."
+
+
+def _alasan(data: dict) -> str:
+    """Alasan gagal yang informatif: message bisa None/kosong, jadi sertakan code dan isi respons."""
+    pesan = data.get("message") or data.get("msg")
+    return f"code={data.get('code')!r} message={pesan!r} respons={_ringkas(data)}"
+
+
 def ambil_pesanan_belum_bayar(tab, percobaan: int = 3) -> tuple[str, list[dict]]:
     """Ambil daftar pesanan; gangguan sesaat (halaman berpindah, 'searchId', request tak tertangkap)
     diulang `percobaan` kali. Aman diulang: hanya membaca."""
@@ -32,7 +46,7 @@ def ambil_pesanan_belum_bayar(tab, percobaan: int = 3) -> tuple[str, list[dict]]
         except Exception as e:
             if ke == percobaan:
                 raise
-            print(f"[fu] gagal ambil daftar pesanan ({type(e).__name__}: {' '.join(str(e).split())[:80]}), "
+            print(f"[fu] gagal ambil daftar pesanan ({type(e).__name__}: {' '.join(str(e).split())[:200]}), "
                   f"percobaan {ke}/{percobaan}")
             logs.galat(f"ambil daftar pesanan percobaan {ke}/{percobaan}", e)
             time.sleep(3)
@@ -59,8 +73,10 @@ def _ambil(tab) -> tuple[str, list[dict]]:
     while True:
         body.update({"offset": offset, "count": PAGE_SIZE})
         data = tab.run_js(_FETCH_JS, url, json.dumps(body))
+        if not isinstance(data, dict):
+            raise RuntimeError(f"order/list gagal: respons bukan JSON objek ({_ringkas(data)})")
         if data.get("code") != 0:
-            raise RuntimeError(f"order/list gagal: {data.get('message')}")
+            raise RuntimeError(f"order/list gagal: {_alasan(data)}")
         isi = data.get("data") or {}
         page = isi.get("main_orders") or []
         orders += page
