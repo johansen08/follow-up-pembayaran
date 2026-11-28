@@ -1,8 +1,10 @@
 """Pemantau captcha latar belakang.
 
 Captcha TikTok Seller tidak bisa dilewati bot: user harus menggesernya sendiri di jendela Chrome.
-Pemantau memeriksa semua tab tiap beberapa detik dan HANYA memberi tahu (pop-up + suara + hook).
-Ia hanya membaca halaman, tidak pernah mengklik, dan tidak pernah menunggu.
+Pemantau memeriksa semua tab tiap beberapa detik, memberi tahu (pop-up + suara + hook), memunculkan
+jendela Chrome yang biasanya ada di luar layar, lalu menyembunyikannya lagi setelah captcha hilang.
+Halaman hanya dibaca, tidak pernah diklik. `tunggu_selesai` dipakai run untuk menahan diri selama
+captcha masih tampil.
 
 Penanda dialog sama dengan proyek update-promo-tiktok (diverifikasi dari dialog asli); jangan
 dilebarkan jadi contains(@class,"captcha") karena terlalu longgar.
@@ -11,9 +13,10 @@ dilebarkan jadi contains(@class,"captcha") karena terlalu longgar.
 from __future__ import annotations
 
 import threading
+import time
 from typing import Callable
 
-from . import captcha_log, logs, notif
+from . import captcha_log, jendela, logs, notif
 
 CAPTCHA_SELECTOR = (
     'xpath://div[@id="captcha_container" '
@@ -21,6 +24,11 @@ CAPTCHA_SELECTOR = (
     'or contains(@class,"secsdk-captcha")]'
 )
 INTERVAL = 5.0  # detik antar pemeriksaan
+# Captcha baru dianggap hilang setelah tak terlihat sekian kali beruntun: kesalahan sesaat (halaman
+# berpindah, CDP bentrok) juga terbaca "tidak terlihat" dan tidak boleh menyembunyikan jendela.
+HILANG_BERUNTUN = 2
+MAKS_TUNGGU = 10 * 60  # detik run menunggu user menyelesaikan captcha
+PESAN_MENYERAH = f"Captcha belum diselesaikan dalam {MAKS_TUNGGU // 60} menit, jalankan ulang"
 
 # timeout=0: pertanyaannya "terlihat SEKARANG?". Tanpa ini DrissionPage menunggu 10 dtk per locator
 # saat tidak ada yang cocok (kasus normal) dan perintah CDP thread kerja ikut mengantre.
@@ -43,24 +51,33 @@ def _terlihat_di_tab(tab) -> bool:
     return False
 
 
-def captcha_terlihat(browser) -> bool:
-    """True bila ada captcha tampil di tab mana pun. Kesalahan (browser ditutup, CDP bentrok) = False."""
+def tab_bercaptcha(browser):
+    """Tab yang sedang menampilkan captcha, atau None. Kesalahan (browser ditutup, CDP bentrok) = None."""
     try:
-        return any(_terlihat_di_tab(t) for t in browser.get_tabs())
+        return next((t for t in browser.get_tabs() if _terlihat_di_tab(t)), None)
     except Exception:
-        return False
+        return None
 
 
 class Pemantau:
     """Context manager: `with Pemantau(browser, "Nama Toko", hook): ...`"""
 
     def __init__(self, browser, nama_toko: str, hook: Callable[[dict], None] | None = None,
-                 cek: Callable[[object], bool] = captcha_terlihat, interval: float = INTERVAL,
-                 beri_tahu: Callable[[str, str], None] = notif.peringatan):
+                 cek: Callable[[object], object] = tab_bercaptcha, interval: float = INTERVAL,
+                 beri_tahu: Callable[[str, str], None] = notif.peringatan,
+                 layar=jendela, maks_tunggu: float = MAKS_TUNGGU):
         self._browser, self._nama, self._hook = browser, nama_toko, hook
         self._cek, self._interval, self._beri_tahu = cek, interval, beri_tahu
+        self._layar, self._maks_tunggu = layar, maks_tunggu
         self._stop = threading.Event()
+        self._kunci = threading.RLock()  # diperiksa dari thread pemantau dan dari thread run
         self._thread: threading.Thread | None = None
+        self._sejak = 0.0
+        self._tak_terlihat = 0
+        self._fokus_user = None
+        self.tampil = False      # captcha sedang tampil (jendela ada di layar user)
+        self.menyerah = False    # sudah ditunggu sampai batas waktu dan captcha masih tampil
+        self.jumlah_muncul = 0
 
     def __enter__(self) -> "Pemantau":
         self._thread = threading.Thread(target=self._loop, name="pemantau-captcha", daemon=True)
@@ -71,25 +88,68 @@ class Pemantau:
         self._stop.set()
 
     def _loop(self) -> None:
-        tampil = False  # satu kali pemberitahuan per kemunculan, bukan tiap 5 detik
-        sejak = 0.0
         while not self._stop.wait(self._interval):
+            self.periksa()
+
+    def periksa(self) -> None:
+        """Satu kali pemeriksaan. Tidak pernah melempar: pemantau tidak boleh mematikan run."""
+        with self._kunci:
             try:
-                sekarang = self._cek(self._browser)
-                if sekarang and not tampil:
-                    sejak = captcha_log.catat_muncul(self._nama)
-                elif tampil and not sekarang:
-                    captcha_log.catat_hilang(self._nama, sejak)
-                if sekarang and not tampil:
-                    print(f"\n[!] CAPTCHA terdeteksi di toko {self._nama}. Selesaikan di jendela Chrome.")
-                    if self._hook:
-                        self._hook({"t": "captcha", "ada": True})
-                    self._beri_tahu(
-                        "Captcha terdeteksi",
-                        f"Toko {self._nama}: proses tertahan. Selesaikan captcha di jendela Chrome. "
-                        "Bila proses sudah berhenti, jalankan ulang setelah captcha beres.")
-                elif tampil and not sekarang and self._hook:
-                    self._hook({"t": "captcha", "ada": False})
-                tampil = sekarang
-            except Exception as e:  # pemantau tidak boleh mematikan run
+                tab = self._cek(self._browser)
+                if tab:
+                    self._tak_terlihat = 0
+                    if not self.tampil:  # satu kali pemberitahuan per kemunculan, bukan tiap 5 detik
+                        self._muncul(tab)
+                    else:
+                        self._layar.pastikan_tampil(self._browser)
+                elif self.tampil:
+                    self._tak_terlihat += 1
+                    if self._tak_terlihat >= HILANG_BERUNTUN:
+                        self._hilang()
+            except Exception as e:
                 logs.galat("pemantau captcha", e)
+
+    def _muncul(self, tab) -> None:
+        self.tampil = True
+        self._tak_terlihat = 0
+        self.jumlah_muncul += 1
+        self._sejak = captcha_log.catat_muncul(self._nama)
+        self._fokus_user = self._layar.jendela_aktif()
+        self._layar.tampilkan(self._browser, tab)
+        print(f"\n[!] CAPTCHA terdeteksi di toko {self._nama}. Selesaikan di jendela Chrome.")
+        if self._hook:
+            self._hook({"t": "captcha", "ada": True})
+        self._beri_tahu(
+            "Captcha terdeteksi",
+            f"Toko {self._nama}: proses ditahan. Selesaikan captcha di jendela Chrome yang muncul; "
+            "setelah beres jendela disembunyikan lagi dan proses dilanjutkan.")
+
+    def _hilang(self) -> None:
+        captcha_log.catat_hilang(self._nama, self._sejak)
+        self._layar.sembunyikan(self._browser)
+        self._layar.kembalikan_fokus(self._browser, self._fokus_user)
+        # baru di sini run boleh lanjut: bila lebih awal, tab bisa ditutup saat jendela sedang dipindahkan
+        self.tampil = self.menyerah = False
+        if self._hook:
+            self._hook({"t": "captcha", "ada": False})
+
+    def tunggu_selesai(self, stop: threading.Event | None = None) -> bool:
+        """Tahan pemanggil selama captcha tampil. True hanya bila tadi ada captcha dan kini sudah hilang;
+        False bila memang tidak ada, user menekan Hentikan, atau batas waktu habis (`menyerah`)."""
+        if not self.tampil:
+            self.periksa()  # jangan menunggu giliran thread pemantau: captcha bisa baru saja muncul
+        if not self.tampil or self.menyerah or (stop and stop.is_set()):
+            return False
+        print("[fu] menunggu captcha diselesaikan ...")
+        batas = time.monotonic() + self._maks_tunggu
+        jeda = min(1.0, self._interval)
+        while self.tampil:
+            if self._stop.is_set() or (stop and stop.is_set()):
+                return False
+            if time.monotonic() >= batas:
+                self.menyerah = True
+                print(f"[fu] {PESAN_MENYERAH}")
+                return False
+            (stop or self._stop).wait(jeda)
+        print("[fu] captcha selesai, proses dilanjutkan")
+        return True

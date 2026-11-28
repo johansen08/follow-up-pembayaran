@@ -213,7 +213,19 @@ def _ringkas_error(e: Exception) -> str:
     return f"{type(e).__name__}: {' '.join(str(e).split())[:80]}"
 
 
-def periksa_lewat_ui(browser, pesanan: dict, pesan: str, percobaan: int = 2) -> str:
+def _tutup_tab(tab, sebelum_tutup: Callable[[], object] | None) -> None:
+    """Tutup tab chat. `sebelum_tutup` dipanggil dulu: selama captcha tampil, tab tidak boleh ditutup
+    karena user mungkin sedang menyelesaikannya di tab ini."""
+    try:
+        if sebelum_tutup:
+            sebelum_tutup()
+        tab.close()
+    except Exception:
+        pass
+
+
+def periksa_lewat_ui(browser, pesanan: dict, pesan: str, percobaan: int = 2,
+                     sebelum_tutup: Callable[[], object] | None = None) -> str:
     """DRY-RUN: buka chat & cek riwayat saja. Tidak mengetik, tidak menekan Enter, tidak menulis log.
     `pesanan` = dict dengan order_id, pembeli, chat_link.
     Return PERLU_KIRIM / SUDAH_ADA / BELUM_KETIK (input tidak ditemukan / percakapan tak terverifikasi).
@@ -231,15 +243,12 @@ def periksa_lewat_ui(browser, pesanan: dict, pesan: str, percobaan: int = 2) -> 
             logs.galat(f"cek chat {pesanan['order_id']} percobaan {ke}/{percobaan}", e)
         finally:
             if tab:
-                try:
-                    tab.close()
-                except Exception:
-                    pass
+                _tutup_tab(tab, sebelum_tutup)
     return BELUM_KETIK
 
 
 def kirim_lewat_ui(browser, pesanan: dict, pesan: str, sebelum_ketik: Callable[[], None],
-                   percobaan: int = 2) -> str:
+                   percobaan: int = 2, sebelum_tutup: Callable[[], object] | None = None) -> str:
     """Buka chat pesanan, ketik pesan, Enter, verifikasi. Error teknis browser sebelum mengetik diulang
     `percobaan` kali (aman, belum ada yang dikirim) lalu BELUM_KETIK; setelah mengetik -> TIDAK_PASTI
     (tidak pernah dikirim ulang otomatis)."""
@@ -251,7 +260,7 @@ def kirim_lewat_ui(browser, pesanan: dict, pesan: str, sebelum_ketik: Callable[[
 
     for ke in range(1, percobaan + 1):
         try:
-            return _kirim_sekali(browser, pesanan, pesan, tandai)
+            return _kirim_sekali(browser, pesanan, pesan, tandai, sebelum_tutup)
         except Exception as e:
             print(f"   ! error browser saat kirim ({_ringkas_error(e)})")
             logs.galat(f"kirim {pesanan['order_id']} percobaan {ke}/{percobaan} (sudah mengetik: {bool(dicatat)})", e)
@@ -261,7 +270,8 @@ def kirim_lewat_ui(browser, pesanan: dict, pesan: str, sebelum_ketik: Callable[[
     return BELUM_KETIK
 
 
-def _kirim_sekali(browser, pesanan: dict, pesan: str, sebelum_ketik: Callable[[], None]) -> str:
+def _kirim_sekali(browser, pesanan: dict, pesan: str, sebelum_ketik: Callable[[], None],
+                  sebelum_tutup: Callable[[], object] | None = None) -> str:
     """Buka chat pesanan, ketik pesan, Enter, verifikasi. `sebelum_ketik` dipanggil tepat sebelum
     mengetik (untuk mencatat 'mencoba' ke log). `pesanan` = dict dengan order_id, pembeli, chat_link."""
     oid = pesanan["order_id"]
@@ -299,7 +309,4 @@ def _kirim_sekali(browser, pesanan: dict, pesan: str, sebelum_ketik: Callable[[]
                 return TERKIRIM
         return TIDAK_PASTI
     finally:
-        try:
-            tab.close()
-        except Exception:
-            pass
+        _tutup_tab(tab, sebelum_tutup)

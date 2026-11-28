@@ -8,6 +8,7 @@ from pathlib import Path
 from DrissionPage import ChromiumOptions
 
 from .config import LOCAL_PORT
+from .jendela import ARGUMEN_TETAP_AKTIF
 
 # Setara Playwright: launch(channel="chrome", headless=False, args=['--force-device-scale-factor=0.8'])
 SKALA_TAMPILAN = "--force-device-scale-factor=0.8"
@@ -31,4 +32,9 @@ def opsi_browser(profile_dir: Path) -> ChromiumOptions:
         co.set_browser_path(chrome)
     co.headless(False)
     co.set_argument(SKALA_TAMPILAN)
+    for argumen in ARGUMEN_TETAP_AKTIF:
+        co.set_argument(argumen)
+    # satu argumen saja: ganti bawaan DrissionPage (PrivacySandboxSettings4) dengan gabungannya
+    co.remove_argument("--disable-features=PrivacySandboxSettings4")
+    co.set_argument("--disable-features=PrivacySandboxSettings4,CalculateNativeWinOcclusion")
     return co

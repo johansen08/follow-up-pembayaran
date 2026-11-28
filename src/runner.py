@@ -11,9 +11,9 @@ from typing import Callable
 
 from DrissionPage import Chromium
 
-from . import chat
+from . import chat, jendela
 from .browser import opsi_browser
-from .captcha import Pemantau
+from .captcha import PESAN_MENYERAH, Pemantau
 from .config import BASE_URL, JEDA_MAX, JEDA_MIN
 from .orders import ambil_pesanan_belum_bayar
 from .send_log import LogKirim
@@ -36,9 +36,12 @@ def _kunci(toko: Toko):
 
 def _buka_browser(toko: Toko) -> Chromium:
     # Profil Chrome terpisah per toko supaya sesi/cookie toko lain tidak tercampur.
-    co = opsi_browser(toko.profile_dir)
+    co = jendela.siapkan_opsi(opsi_browser(toko.profile_dir))
+    fokus_user = jendela.jendela_aktif()
     browser = Chromium(co)
     tab = browser.latest_tab
+    jendela.sembunyikan(browser, tab)  # argumen posisi diabaikan bila Chrome memulihkan jendela maximized
+    jendela.kembalikan_fokus(browser, fokus_user)
     tab.get(BASE_URL)
     tab.set.cookies(baca_cookies(toko))
     return browser
@@ -74,14 +77,20 @@ def jalankan_toko(toko: Toko, kirim: bool, limit: int, pesan: str,
 
     with _kunci(toko):
         log = LogKirim(toko)
+        fokus_user = jendela.jendela_aktif()
         browser = _buka_browser(toko)
         pemantau = Pemantau(browser, toko.nama, hook).__enter__()  # beri tahu bila captcha menahan proses
+        penjaga = jendela.PenjagaFokus(browser, lambda: not pemantau.tampil, fokus_user).__enter__()
+
+        def tahan_captcha() -> bool:
+            return pemantau.tunggu_selesai(stop)
+
         try:
-            seller_id, belum = ambil_pesanan_belum_bayar(browser.latest_tab)
+            seller_id, belum = ambil_pesanan_belum_bayar(browser.latest_tab, tunggu_captcha=tahan_captcha)
             periksa_identitas(toko, seller_id)
 
             if kirim:
-                _rekonsiliasi(browser, belum, log, pesan, stop)
+                _rekonsiliasi(browser, belum, log, pesan, stop, tahan_captcha)
             target = [o for o in belum if o["order_id"] not in log]
             print(f"[fu] belum bayar: {len(belum)} | sudah di-FU (log): {len(belum) - len(target)} | target: {len(target)}")
             if limit:
@@ -89,15 +98,22 @@ def jalankan_toko(toko: Toko, kirim: bool, limit: int, pesan: str,
             for o in target:
                 print(f" - {o['order_id']}  {o['pembeli']}  {o['total']}")
             if not kirim:
-                _dry_run(browser, target, pesan)
+                _dry_run(browser, target, pesan, tahan_captcha)
                 print("[fu] DRY-RUN, tidak ada yang dikirim. Tambah --kirim untuk mengirim.")
+                tahan_captcha()
                 return
 
             _emit(hook, t="target", belum=len(belum), skip=len(belum) - len([o for o in belum if o["order_id"] not in log]),
                   total=len(target))
-            _, berhenti = _kirim_semua(browser, target, log, pesan, hook, stop)
+            _, berhenti = _kirim_semua(browser, target, log, pesan, hook, stop, pemantau)
             _emit(hook, t="selesai", berhenti=berhenti)
+        except Exception:
+            tahan_captcha()  # jangan tutup Chrome selagi user menyelesaikan captcha
+            raise
+        else:
+            tahan_captcha()
         finally:
+            penjaga.__exit__(None, None, None)
             pemantau.__exit__(None, None, None)
             browser.quit()
 
@@ -109,7 +125,8 @@ _KEPUTUSAN = {
 }
 
 
-def _dry_run(browser, target: list[dict], pesan: str) -> None:
+def _dry_run(browser, target: list[dict], pesan: str,
+             sebelum_tutup: Callable[[], object] | None = None) -> None:
     """Buka chat tiap pesanan dan putuskan perlu dikirim atau tidak. Tidak mengetik & tidak menulis log."""
     ringkas = {}
     for n, o in enumerate(target, 1):
@@ -117,7 +134,7 @@ def _dry_run(browser, target: list[dict], pesan: str) -> None:
         if not o["chat_link"]:
             hasil, teks = "tanpa_link", "DILEWATI (tidak ada link chat)"
         else:
-            hasil = chat.periksa_lewat_ui(browser, o, pesan)
+            hasil = chat.periksa_lewat_ui(browser, o, pesan, sebelum_tutup=sebelum_tutup)
             teks = _KEPUTUSAN[hasil]
         ringkas[hasil] = ringkas.get(hasil, 0) + 1
         print(f"[{n}/{len(target)}] {oid}: {teks}")
@@ -127,7 +144,8 @@ def _dry_run(browser, target: list[dict], pesan: str) -> None:
 
 
 def _rekonsiliasi(browser, belum: list[dict], log: LogKirim, pesan: str,
-                  stop: threading.Event | None = None) -> int:
+                  stop: threading.Event | None = None,
+                  sebelum_tutup: Callable[[], object] | None = None) -> int:
     """Pesanan berstatus 'mencoba'/'tidak_pasti' (verifikasi sempat gagal) dicek ulang: bila pesan kita
     ternyata sudah ada di chat, status diubah jadi 'terkirim'. Hanya membaca chat, tidak pernah mengetik."""
     diperbaiki = 0
@@ -137,7 +155,7 @@ def _rekonsiliasi(browser, belum: list[dict], log: LogKirim, pesan: str,
         oid = o["order_id"]
         if oid not in log or log.status(oid) not in ("mencoba", "tidak_pasti") or not o["chat_link"]:
             continue
-        if chat.periksa_lewat_ui(browser, o, pesan) == chat.SUDAH_ADA:
+        if chat.periksa_lewat_ui(browser, o, pesan, sebelum_tutup=sebelum_tutup) == chat.SUDAH_ADA:
             log.ubah_status(oid, "terkirim")
             diperbaiki += 1
             print(f"[fu] {oid}: pesan ternyata sudah terkirim, status diperbarui")
@@ -145,13 +163,22 @@ def _rekonsiliasi(browser, belum: list[dict], log: LogKirim, pesan: str,
 
 
 def _kirim_semua(browser, target: list[dict], log: LogKirim, pesan: str,
-                 hook: Hook | None = None, stop: threading.Event | None = None) -> tuple[int, str | None]:
+                 hook: Hook | None = None, stop: threading.Event | None = None,
+                 pemantau: Pemantau | None = None) -> tuple[int, str | None]:
     """Return (jumlah terkirim, alasan berhenti atau None)."""
     terkirim = 0
     berhenti = None
     gagal_beruntun = 0
+
+    def tahan_captcha() -> bool:
+        return bool(pemantau) and pemantau.tunggu_selesai(stop)
+
     for n, o in enumerate(target, 1):
         oid = o["order_id"]
+        tahan_captcha()
+        if pemantau and pemantau.menyerah:
+            berhenti = PESAN_MENYERAH
+            break
         if stop and stop.is_set():
             berhenti = "Dihentikan pengguna"
             break
@@ -167,7 +194,9 @@ def _kirim_semua(browser, target: list[dict], log: LogKirim, pesan: str,
             log.catat(oid, "mencoba", o["pembeli"])
 
         _emit(hook, t="proses", no=oid)
-        hasil = chat.kirim_lewat_ui(browser, o, pesan, catat_mencoba)
+        captcha_awal = pemantau.jumlah_muncul if pemantau else 0
+        hasil = chat.kirim_lewat_ui(browser, o, pesan, catat_mencoba, sebelum_tutup=tahan_captcha)
+        kena_captcha = bool(pemantau) and (pemantau.tampil or pemantau.jumlah_muncul != captcha_awal)
         print(f"[{n}/{len(target)}] {oid} {o['pembeli']}: {hasil.upper()}")
 
         if hasil == chat.TERKIRIM:
@@ -188,7 +217,8 @@ def _kirim_semua(browser, target: list[dict], log: LogKirim, pesan: str,
             break
         else:
             _emit(hook, t="hasil", no=oid, status="dilewati")
-            gagal_beruntun += 1
+            if not kena_captcha:  # gagal karena captcha bukan tanda selector/sesi bermasalah
+                gagal_beruntun += 1
             # Gagal sesekali (halaman lambat/berpindah) wajar dan aman dilewati; gagal beruntun dari awal
             # berarti kemungkinan selector salah atau sesi bermasalah.
             if gagal_beruntun >= MAKS_GAGAL_BERUNTUN:
@@ -196,5 +226,7 @@ def _kirim_semua(browser, target: list[dict], log: LogKirim, pesan: str,
                 berhenti = "Kotak chat tidak ditemukan/tidak bisa diklik, coba lagi atau cek selector"
                 break
         _jeda(stop)
+    if not berhenti and pemantau and pemantau.menyerah:
+        berhenti = PESAN_MENYERAH
     print(f"[fu] selesai, terkirim {terkirim}")
     return terkirim, berhenti

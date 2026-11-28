@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+from typing import Callable
 from urllib.parse import parse_qs, urlparse
 
 from . import logs
@@ -37,19 +38,25 @@ def _alasan(data: dict) -> str:
     return f"code={data.get('code')!r} message={pesan!r} respons={_ringkas(data)}"
 
 
-def ambil_pesanan_belum_bayar(tab, percobaan: int = 3) -> tuple[str, list[dict]]:
+def ambil_pesanan_belum_bayar(tab, percobaan: int = 3,
+                              tunggu_captcha: Callable[[], bool] | None = None) -> tuple[str, list[dict]]:
     """Ambil daftar pesanan; gangguan sesaat (halaman berpindah, 'searchId', request tak tertangkap)
-    diulang `percobaan` kali. Aman diulang: hanya membaca."""
-    for ke in range(1, percobaan + 1):
+    diulang `percobaan` kali. Aman diulang: hanya membaca. Kegagalan karena captcha tidak dihitung:
+    `tunggu_captcha` menahan sampai captcha selesai (True) sebelum halaman dimuat ulang."""
+    ke = 1
+    while True:
         try:
             return _ambil(tab)
         except Exception as e:
-            if ke == percobaan:
+            if tunggu_captcha and tunggu_captcha():
+                continue
+            if ke >= percobaan:
                 raise
             print(f"[fu] gagal ambil daftar pesanan ({type(e).__name__}: {' '.join(str(e).split())[:200]}), "
                   f"percobaan {ke}/{percobaan}")
             logs.galat(f"ambil daftar pesanan percobaan {ke}/{percobaan}", e)
             time.sleep(3)
+            ke += 1
 
 
 def _ambil(tab) -> tuple[str, list[dict]]:

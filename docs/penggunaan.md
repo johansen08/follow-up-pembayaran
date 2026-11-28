@@ -3,6 +3,9 @@
 Jalankan `follow_up_pembayaran.bat`. Browser terbuka ke <http://127.0.0.1:8765>.
 Menutup jendela hitam `.bat` menghentikan server.
 
+Selama bot berjalan, jendela Chrome bot ditempatkan di luar layar dan hanya muncul saat ada captcha.
+Rinciannya di [pemecahan_masalah.md](pemecahan_masalah.md#jendela-chrome-bot).
+
 ## Tab Toko
 
 Pertama kali, daftar toko kosong: klik **＋ Tambah toko**, isi nama toko, lalu klik **Login** pada kartunya.

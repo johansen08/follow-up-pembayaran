@@ -17,7 +17,7 @@ from typing import Callable
 
 from DrissionPage import Chromium
 
-from . import logs, runner
+from . import jendela, logs, runner
 from .browser import opsi_browser
 from .config import BASE_URL, LOCAL_PORT
 from .orders import ambil_pesanan_belum_bayar
@@ -66,6 +66,8 @@ def _kerja_chrome(toko: Toko, lapor: Callable[[str, str], None], batal: threadin
         browser = Chromium(co)
         try:
             tab = browser.latest_tab
+            # profil bisa mengingat posisi di luar layar dari run bot; jangan menutupi aplikasi lain (OTP)
+            jendela.tampilkan(browser, tab, tetap_di_atas=False)
             tab.get(BASE_URL)
             lapor("menunggu", "Login di jendela Chrome yang terbuka. Jangan ditutup.")
             batas = time.monotonic() + BATAS_MENIT * 60

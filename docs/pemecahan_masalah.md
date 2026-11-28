@@ -23,9 +23,31 @@ di pojok kanan bawah layar disertai bunyi alarm. Pop-up selalu di atas jendela C
 sendiri setelah 10 detik** (atau klik **Tutup**). Pesan yang sama tetap tampil di kartu toko.
 
 - **Captcha**: dipantau tiap 5 detik di semua tab Chrome bot. Pop-up muncul sekali per kemunculan.
-  Geser captcha di jendela Chrome; bila proses sudah berhenti, jalankan ulang.
+  Jendela Chrome otomatis muncul; geser captcha di sana. Lihat [Jendela Chrome bot](#jendela-chrome-bot).
 - Berhenti karena tombol **Hentikan** tidak memunculkan pop-up.
 - Kode: `src/notif.py` (pop-up + suara, tkinter + winsound), `src/captcha.py` (pemantau).
+
+## Jendela Chrome bot
+
+Selama bot berjalan (kirim maupun dry-run), jendela Chrome ditempatkan **di luar layar** supaya tidak
+mengganggu. Ikonnya tetap ada di taskbar. Jendela tidak di-minimize dan tidak headless.
+
+- **Captcha terdeteksi**: jendela muncul di layar utama (maximized, selalu di atas) dan bot **menunggu**.
+  Kira-kira 5-10 detik setelah captcha hilang, jendela disembunyikan lagi dan bot lanjut.
+- Pesanan yang gagal karena captcha tidak dihitung dalam batas 3 kegagalan beruntun. Pesanan itu
+  dilewati dan diproses lagi pada run berikutnya.
+- Bot menunggu paling lama **10 menit**, lalu toko berhenti dan Chrome ditutup. Tombol **Hentikan**
+  mengakhiri penantian kapan saja.
+- **Fokus keyboard**: bila membuka tab membuat Chrome yang tersembunyi merebut fokus, fokus
+  dikembalikan ke jendela Anda dalam sekejap (bot mengetuk tombol `Alt` sekali untuk itu). Tombol yang
+  ditekan tepat pada saat itu bisa tidak masuk.
+- **Login toko**: jendela tetap tampil di layar karena Anda login manual.
+- Kode: `src/jendela.py`.
+
+| Gejala | Solusi |
+|---|---|
+| Jendela bot tidak terlihat padahal ingin diperiksa | Wajar. Hentikan run bila perlu; log ada di `data/log/` |
+| Pop-up captcha muncul tetapi jendela Chrome tidak | Klik ikon Chrome bot di taskbar, lalu cek `data/log/error.log` |
 
 Folder `data/stores/<toko>/chrome-profile` bisa dihapus untuk mereset profil Chrome toko; lakukan
 Login ulang setelahnya.
