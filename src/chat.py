@@ -21,6 +21,7 @@ import time
 from typing import Callable
 
 from . import logs
+from .browser import KUNCI_TAB, buka_tab
 from .config import BASE_URL, INPUT_SELECTORS
 
 # Hasil kirim_lewat_ui
@@ -219,7 +220,8 @@ def _tutup_tab(tab, sebelum_tutup: Callable[[], object] | None) -> None:
     try:
         if sebelum_tutup:
             sebelum_tutup()
-        tab.close()
+        with KUNCI_TAB:
+            tab.close()
     except Exception:
         pass
 
@@ -233,7 +235,7 @@ def periksa_lewat_ui(browser, pesanan: dict, pesan: str, percobaan: int = 2,
     for ke in range(1, percobaan + 1):
         tab = None
         try:
-            tab = browser.new_tab(BASE_URL + pesanan["chat_link"])
+            tab = buka_tab(browser, BASE_URL + pesanan["chat_link"])
             box, ada = _periksa(tab, pesanan, pesan)
             if not box:
                 return BELUM_KETIK
@@ -275,7 +277,7 @@ def _kirim_sekali(browser, pesanan: dict, pesan: str, sebelum_ketik: Callable[[]
     """Buka chat pesanan, ketik pesan, Enter, verifikasi. `sebelum_ketik` dipanggil tepat sebelum
     mengetik (untuk mencatat 'mencoba' ke log). `pesanan` = dict dengan order_id, pembeli, chat_link."""
     oid = pesanan["order_id"]
-    tab = browser.new_tab(BASE_URL + pesanan["chat_link"])
+    tab = buka_tab(browser, BASE_URL + pesanan["chat_link"])
     try:
         box, ada = _periksa(tab, pesanan, pesan)
         if not box:

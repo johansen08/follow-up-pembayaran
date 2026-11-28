@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import threading
 from pathlib import Path
 
 from DrissionPage import ChromiumOptions
@@ -18,6 +19,28 @@ _LOKASI_CHROME = (
     Path(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")) / "Google/Chrome/Application/chrome.exe",
     Path(os.environ.get("LOCALAPPDATA", "")) / "Google/Chrome/Application/chrome.exe",
 )
+
+
+# DrissionPage tidak aman bila get_tabs() (thread pemantau captcha) jalan bersamaan dengan new_tab():
+# get_tabs() bisa mengambil alih tab baru lebih dulu, lalu new_tab() menunggunya TANPA batas waktu.
+# Semua pembukaan, penutupan, dan pendaftaran tab wajib memegang kunci ini.
+KUNCI_TAB = threading.RLock()
+
+
+def buka_tab(browser, url: str):
+    """Tab baru yang memuat `url`. Halaman dimuat di luar kunci supaya pemantau captcha tidak tertahan."""
+    with KUNCI_TAB:
+        tab = browser.new_tab()
+    try:
+        tab.get(url)
+    except Exception:
+        try:
+            with KUNCI_TAB:
+                tab.close()
+        except Exception:
+            pass
+        raise
+    return tab
 
 
 def lokasi_chrome() -> str | None:

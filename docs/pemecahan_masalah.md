@@ -2,7 +2,8 @@
 
 | Gejala | Penyebab | Solusi |
 |---|---|---|
-| `run.lock ada: program lain sedang jalan` | Ada proses lain pada toko itu, atau program mati paksa | Pastikan tidak ada proses jalan, lalu hapus `data/stores/<toko>/run.lock` |
+| `run.lock terkunci: program lain sedang jalan` | Proses lain masih memegang toko itu | Tutup program lain tersebut. Sisa berkas `run.lock` dari program yang mati/ditutup paksa tidak memblokir dan tidak perlu dihapus |
+| Output `MACET: tidak ada kemajuan 300 detik` | Chrome atau pustaka browser berhenti merespons | Tidak perlu tindakan: Chrome dimatikan dan toko diulang otomatis (maksimal 2 kali), lalu lanjut ke toko berikutnya. Pesanan yang sudah tercatat tidak dikirim ulang. Posisi macet tercatat di `error.log`. Waktu menunggu captcha tidak dihitung. Kirim dengan `--limit` tidak diulang. Kode: `src/macet.py` |
 | Kartu toko Berhenti: "Kotak chat belum tampil/tidak bisa diklik" | Layout halaman belum siap saat bot mengklik | Jalankan lagi; pesanan tidak terkunci karena log ditulis setelah klik berhasil |
 | Berhenti: "Kotak chat tidak ditemukan/tidak bisa diklik" pada pesanan pertama | Halaman lambat atau selector berubah | Coba lagi; bila terus terjadi, tampilan TikTok mungkin berubah dan aplikasi perlu diperbarui |
 | Output: "percakapan yang tampil bukan milik pembeli ..." | Halaman masih menampilkan percakapan lain; bot sengaja tidak mengirim | Tidak perlu tindakan; dicoba lagi pada run berikutnya |

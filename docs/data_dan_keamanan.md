@@ -10,7 +10,7 @@ data/
     send_log.json               log pengiriman per pesanan
     store.json                  seller_id toko (pengikat akun)
     meta.json                   nama dan template pesan toko
-    run.lock                    ada selama toko sedang diproses
+    run.lock                    dikunci selama toko diproses (sisa berkasnya tidak memblokir)
     chrome-profile/             profil Chrome toko
 ```
 

@@ -105,8 +105,10 @@ class RunManager:
             p = self._state["per"][slug]
             t = ev["t"]
             if t == "target":
-                p["skip"], p["total"] = ev["skip"], ev["total"]
-                if not ev["total"]:
+                if not p["done"]:  # setelah diulang, angka dari percobaan sebelumnya dipertahankan
+                    p["skip"] = ev["skip"]
+                p["total"] = p["done"] + ev["total"]
+                if not p["total"]:
                     p["msg"] = "Tidak ada pesanan baru"
             elif t == "proses":
                 self._state["cur"] = {"toko": slug, "no": ev["no"]}
@@ -115,6 +117,9 @@ class RunManager:
                 self._state["cur"] = None
                 if ev["status"] == "perlu_dicek":
                     p["warn"] = True
+            elif t == "ulang":
+                self._state["cur"] = None
+                p["msg"] = "Sempat macet, diulang otomatis dengan Chrome baru"
             elif t == "captcha":
                 p["msg"] = "Captcha terdeteksi: selesaikan di jendela Chrome" if ev["ada"] else ""
             elif t == "selesai" and ev.get("berhenti"):

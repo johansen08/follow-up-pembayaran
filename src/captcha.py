@@ -17,6 +17,7 @@ import time
 from typing import Callable
 
 from . import captcha_log, jendela, logs, notif
+from .browser import KUNCI_TAB
 
 CAPTCHA_SELECTOR = (
     'xpath://div[@id="captcha_container" '
@@ -54,7 +55,9 @@ def _terlihat_di_tab(tab) -> bool:
 def tab_bercaptcha(browser):
     """Tab yang sedang menampilkan captcha, atau None. Kesalahan (browser ditutup, CDP bentrok) = None."""
     try:
-        return next((t for t in browser.get_tabs() if _terlihat_di_tab(t)), None)
+        with KUNCI_TAB:
+            tabs = browser.get_tabs()
+        return next((t for t in tabs if _terlihat_di_tab(t)), None)
     except Exception:
         return None
 
