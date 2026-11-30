@@ -12,7 +12,12 @@ data/
     meta.json                   nama dan template pesan toko
     run.lock                    dikunci selama toko diproses (sisa berkasnya tidak memblokir)
     chrome-profile/             profil Chrome toko
+  shopee.json                   opsional: lokasi folder akun Shopee
+  shopee/stores/<username>/     send_log.json, store.json (shop_id), meta.json, run.lock
 ```
+
+Profil Chrome Shopee (berisi sesi login) berada di folder `balas-ulasan-otomatis`, lihat
+[shopee.md](shopee.md).
 
 `<nama-toko>` berbentuk kebab-case, misalnya `toko-saya`.
 

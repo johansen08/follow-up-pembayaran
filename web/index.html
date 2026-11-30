@@ -32,6 +32,15 @@ button,input,textarea{font:inherit;color:inherit}button{cursor:pointer}
 .strip form{display:flex;gap:6px;margin-left:auto}
 .strip input{width:90px;padding:5px 9px;border:1px solid var(--line);border-radius:9px;background:var(--bg)}
 
+/* pemilih platform */
+.seg{display:inline-flex;gap:3px;background:var(--card);border:1px solid var(--line);border-radius:11px;padding:3px;margin-bottom:12px}
+.seg button{border:0;background:none;border-radius:8px;padding:6px 16px;font-weight:600;color:var(--mute)}
+.seg button.on{background:var(--brand);color:var(--brand-ink)}
+.seg button small{font-weight:600;opacity:.75;margin-left:5px}
+.sc .sub{display:block;font-size:12px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pf{font-size:11px;font-weight:700;border:1px solid var(--line);border-radius:6px;padding:0 5px;color:var(--mute);margin-left:6px;vertical-align:middle;flex:none}
+.gnote{grid-column:1/-1;color:var(--mute);font-size:13px;margin:2px}
+
 /* grid */
 .tools{display:flex;align-items:center;gap:8px;margin:18px 0 10px}
 .tools h2{margin:0;font-size:15px}
@@ -146,6 +155,7 @@ th .sort{border:0;background:none;padding:0;font:inherit;text-transform:inherit;
   <div class="tabs" id="tabs"><button data-v="toko">Toko</button><button data-v="log">Log pengiriman<span class="live hide" id="liveDot"></span></button></div>
 
   <div id="vToko">
+    <div class="seg hide" id="seg" role="group" aria-label="Marketplace"></div>
     <div class="strip" id="strip"></div>
     <div class="tools"><h2>Toko</h2><span id="cnt"></span><div class="sp"></div>
       <button class="btn sm" id="all">Pilih semua siap</button><button class="btn sm" id="none">Kosongkan</button></div>
@@ -197,14 +207,22 @@ const gagal=e=>toast(e.message||'Terjadi kesalahan');
 
 /* ---------- state ---------- */
 let S={stores:[],inisial:[],aktif:''};          // dari server
-let UI={run:lsGet('run',[]),view:lsGet('view','toko')};   // pilihan toko untuk dijalankan (lokal browser)
+let UI={run:lsGet('run',[]),view:lsGet('view','toko'),pf:lsGet('pf','tiktok')};   // pilihan toko untuk dijalankan (lokal browser)
 let RUN=null,LOG=[];
 let fltStore='',fltStatus='',fltQ='',sortAsc=false;
 const running=()=>!!(RUN&&RUN.active);
 const byId=id=>S.stores.find(s=>s.id===id);
-const runList=()=>S.stores.filter(s=>UI.run.includes(s.id)&&s.siap);
+const NAMA_PF={tiktok:'TikTok',shopee:'Shopee'};
+const pfOf=s=>s.platform||'tiktok';
+const adaShopee=()=>!!S.shopee;   // server versi lama tidak mengirim ini: tampilan tetap TikTok saja
+const pfAktif=()=>adaShopee()&&NAMA_PF[UI.pf]?UI.pf:'tiktok';
+const tokoPf=()=>S.stores.filter(s=>pfOf(s)===pfAktif());
+const label=s=>s.nama+(pfOf(s)==='shopee'?' · Shopee':'');   // nama toko bisa sama di dua marketplace
+const tag=s=>pfOf(s)==='shopee'?'<span class="pf">Shopee</span>':'';
+// hanya toko di platform yang sedang tampil yang dijalankan: pilihan tersembunyi tidak ikut terkirim
+const runList=()=>tokoPf().filter(s=>UI.run.includes(s.id)&&s.siap);
 const fill=(t,st)=>t.replace(/\{toko\}/g,st.nama).replace(/\{inisial\}/g,S.aktif||'');
-const saveUI=()=>{lsSet('run',UI.run);lsSet('view',UI.view)};
+const saveUI=()=>{lsSet('run',UI.run);lsSet('view',UI.view);lsSet('pf',UI.pf)};
 async function loadState(){S=await api('GET','/api/state');UI.run=UI.run.filter(id=>{const s=byId(id);return s&&s.siap});saveUI()}
 async function loadRun(){RUN=(await api('GET','/api/run')).run}
 async function loadLog(){LOG=(await api('GET','/api/log')).log}
@@ -248,15 +266,27 @@ $('strip').onclick=async e=>{
   }catch(err){gagal(err)}
 };
 
+/* ---------- platform ---------- */
+function renderSeg(){
+  $('seg').classList.toggle('hide',!adaShopee());
+  $('seg').innerHTML=Object.keys(NAMA_PF).map(k=>`<button data-pf="${k}" class="${pfAktif()===k?'on':''}" aria-pressed="${pfAktif()===k}">${NAMA_PF[k]}<small>${S.stores.filter(s=>pfOf(s)===k).length}</small></button>`).join('');
+}
+$('seg').onclick=e=>{const b=e.target.closest('[data-pf]');if(!b)return;UI.pf=b.dataset.pf;saveUI();renderSeg();renderGrid();renderRun()};
+
 /* ---------- kartu toko ---------- */
+function catatanGrid(){
+  if(pfAktif()!=='shopee')return '<button class="sc addcard" id="addStore">＋ Tambah toko</button>';
+  const g=S.shopee.galat;
+  return `<p class="gnote">${g?'Daftar toko Shopee tidak bisa dimuat: '+esc(g):'Daftar toko Shopee dibaca dari config.json project balas-ulasan-otomatis. Satu login berlaku untuk semua toko di akun yang sama.'}</p>`;
+}
 function renderGrid(){
-  $('grid').innerHTML=S.stores.map(s=>`<div class="sc ${UI.run.includes(s.id)?'on':''} ${s.siap?'':'off'}">
-    <div class="h"><span class="av">${esc(s.nama[0])}</span><span class="nm"><b>${esc(s.nama)}</b><span class="st ${s.siap?'':'off'}"><i></i>${s.siap?'Siap':'Belum login'}</span></span>
+  $('grid').innerHTML=tokoPf().map(s=>`<div class="sc ${UI.run.includes(s.id)?'on':''} ${s.siap?'':'off'}">
+    <div class="h"><span class="av">${esc(s.nama[0])}</span><span class="nm"><b>${esc(s.nama)}</b>${s.username?`<span class="sub">${esc(s.username)} · ${esc(s.akun)}</span>`:''}<span class="st ${s.siap?'':'off'}"><i></i>${s.siap?'Siap':'Belum login'}</span></span>
     <input type="checkbox" data-run="${s.id}" ${UI.run.includes(s.id)?'checked':''} ${s.siap?'':'disabled'} aria-label="Jalankan ${esc(s.nama)}"></div>
     <div class="tx">${esc(fill(s.pesan,s))}</div>
     <div class="ft">${s.siap?`<button class="btn sm" data-login="${s.id}" title="Masuk lagi bila sesi toko habis">⟳ Login ulang</button>`:`<button class="btn sm primary" data-login="${s.id}">Login</button>`}<button class="btn sm" data-edit="${s.id}">✎ Edit template</button></div></div>`).join('')
-   +'<button class="sc addcard" id="addStore">＋ Tambah toko</button>';
-  $('cnt').textContent=`${runList().length} dari ${S.stores.filter(s=>s.siap).length} siap dipilih`;
+   +catatanGrid();
+  $('cnt').textContent=`${runList().length} dari ${tokoPf().filter(s=>s.siap).length} siap dipilih`;
 }
 $('grid').onclick=async e=>{
   const c=e.target.closest('[data-run]');
@@ -271,8 +301,9 @@ $('grid').onclick=async e=>{
     try{await api('POST','/api/stores',{nama:n});await loadState();renderAll();toast('Toko ditambahkan')}catch(x){gagal(x)}
   }
 };
-$('all').onclick=()=>{if(running())return;UI.run=S.stores.filter(s=>s.siap).map(s=>s.id);saveUI();renderGrid();renderRun()};
-$('none').onclick=()=>{if(running())return;UI.run=[];saveUI();renderGrid();renderRun()};
+const pilihanLain=()=>UI.run.filter(id=>{const s=byId(id);return s&&pfOf(s)!==pfAktif()});
+$('all').onclick=()=>{if(running())return;UI.run=[...pilihanLain(),...tokoPf().filter(s=>s.siap).map(s=>s.id)];saveUI();renderGrid();renderRun()};
+$('none').onclick=()=>{if(running())return;UI.run=pilihanLain();saveUI();renderGrid();renderRun()};
 
 /* ---------- login toko ---------- */
 let LOGIN=null,loginDlg=false;
@@ -282,13 +313,13 @@ function renderLoginDlg(){
   if(!loginDlg||!LOGIN)return;
   const L=LOGIN,aktif=loginAktif();
   const isi=aktif?`<div class="wait"><span class="spin"></span><span>${esc(L.msg)}</span></div>
-      <p class="hint">Selesaikan login (termasuk captcha/OTP) di jendela Chrome yang terbuka. Cookies diambil otomatis setelah masuk.</p>`
+      <p class="hint">Selesaikan login (termasuk captcha/OTP) di jendela Chrome yang terbuka. ${L.slug.startsWith('shopee~')?'Setelah masuk, bot membuka toko ini untuk memastikan akunnya benar.':'Cookies diambil otomatis setelah masuk.'}</p>`
     :L.status==='berhasil'?`<div class="wait" style="color:var(--ok)"><b>✓</b><span>${esc(L.msg)}</span></div>`
     :`<div class="wait" style="color:var(--bad)"><span>${esc(L.msg)}</span></div>`;
   const tombol=aktif?'<button class="btn" id="lgx">Batalkan login</button>'
     :L.status==='gagal'?`<button class="btn" id="lgt">Tutup</button><button class="btn primary" id="lgr" data-id="${esc(L.slug)}">Coba lagi</button>`
     :'<button class="btn primary" id="lgt">Tutup</button>';
-  $('dlg').innerHTML=`<div class="dlgbox" role="dialog" aria-modal="true" aria-label="Login ${esc(L.nama)}"><h3>Login · ${esc(L.nama)}</h3>${isi}<div class="dfoot">${tombol}</div></div>`;
+  $('dlg').innerHTML=`<div class="dlgbox" role="dialog" aria-modal="true" aria-label="Login ${esc(L.nama)}"><h3>Login${L.slug.startsWith('shopee~')?' Shopee':''} · ${esc(L.nama)}</h3>${isi}<div class="dfoot">${tombol}</div></div>`;
   const tutup=()=>{loginDlg=false;hideDlg()};
   if($('lgx'))$('lgx').onclick=async()=>{try{await api('POST','/api/login/batal')}catch(e){gagal(e)}};
   if($('lgt'))$('lgt').onclick=tutup;
@@ -325,13 +356,13 @@ async function flush(){
 }
 function openDrawer(id){
   const s=byId(id);
-  $('drawer').innerHTML=`<header><h3>Template · ${esc(s.nama)}</h3><button class="btn sm" id="dc" aria-label="Tutup">✕</button></header>
+  $('drawer').innerHTML=`<header><h3>Template · ${esc(label(s))}</h3><button class="btn sm" id="dc" aria-label="Tutup">✕</button></header>
   <div class="body">
     <div><label for="dt">Isi pesan</label><textarea id="dt">${esc(s.pesan)}</textarea>
       <div class="vars"><button class="var" data-v="{toko}">{toko}</button><button class="var" data-v="{inisial}">{inisial}</button><span class="st" id="dn" style="margin-left:auto"></span></div></div>
     <div><label>Pratinjau</label><div class="chat"><div class="bubble" id="db"></div></div></div>
   </div>
-  <footer><button class="btn" id="dall">Terapkan ke semua toko</button><button class="btn primary" id="ddone">Selesai</button></footer>`;
+  <footer><button class="btn" id="dall">Terapkan ke semua toko${adaShopee()?' '+NAMA_PF[pfOf(s)]:''}</button><button class="btn primary" id="ddone">Selesai</button></footer>`;
   const r=()=>{$('db').innerHTML=esc(s.pesan).replace(/\{toko\}/g,`<mark>${esc(s.nama)}</mark>`).replace(/\{inisial\}/g,`<mark>${esc(S.aktif)}</mark>`)||'<i>Pesan kosong</i>';$('dn').textContent=s.pesan.length+' karakter'};
   r();
   $('dt').oninput=e=>{s.pesan=e.target.value;simpanId=id;clearTimeout(simpanT);simpanT=setTimeout(flush,600);r();renderGrid()};
@@ -339,7 +370,7 @@ function openDrawer(id){
   $('dall').onclick=async()=>{
     if(!s.pesan.trim())return toast('Pesan tidak boleh kosong');
     clearTimeout(simpanT);simpanT=null;
-    try{await api('POST','/api/pesan-semua',{pesan:s.pesan});S.stores.forEach(x=>x.pesan=s.pesan);renderGrid();toast('Template disalin ke semua toko')}catch(e){gagal(e)}
+    try{await api('POST','/api/pesan-semua',{pesan:s.pesan,platform:pfOf(s)});S.stores.forEach(x=>{if(pfOf(x)===pfOf(s))x.pesan=s.pesan});renderGrid();toast('Template disalin ke semua toko')}catch(e){gagal(e)}
   };
   const close=async()=>{await flush();$('drawer').classList.remove('open');$('scrim').classList.remove('open')};
   $('dc').onclick=$('ddone').onclick=close;$('scrim').onclick=close;
@@ -358,7 +389,8 @@ $('stop').onclick=async()=>{try{await api('POST','/api/run/stop');$('stop').disa
 $('run').onclick=async()=>{
   const l=runList();if(running()||!l.length)return;
   if(!S.aktif)return toast('Pilih inisial dulu');
-  const ok=await konfirmasi(`Kirim ke ${l.length} toko?`,`Pesan akan dikirim ke pembeli yang belum membayar di: ${l.map(s=>s.nama).join(', ')}. Inisial ~-${S.aktif}.`,'Kirim');
+  const mp=adaShopee()?' '+NAMA_PF[pfAktif()]:'';
+  const ok=await konfirmasi(`Kirim ke ${l.length} toko${mp}?`,`Pesan akan dikirim ke pembeli${mp} yang belum membayar di: ${l.map(s=>s.nama).join(', ')}. Inisial ~-${S.aktif}.`,'Kirim');
   if(!ok)return;
   try{await api('POST','/api/run',{toko:l.map(s=>s.id)})}catch(e){return gagal(e)}
   $('stop').disabled=false;await refreshLive();setView('log');
@@ -370,11 +402,11 @@ function renderRun(){
   $('liveDot').classList.toggle('hide',!r);
   if(r){
     const c=RUN.cur,slug=(c&&c.toko)||activeSlug(),st=slug&&byId(slug);
-    $('sm').textContent=`Toko ${RUN.idx}/${RUN.n}`+(st?' · '+st.nama:'');
+    $('sm').textContent=`Toko ${RUN.idx}/${RUN.n}`+(st?' · '+label(st):'');
     $('ss').textContent=c?'Mengirim ke pesanan '+c.no:'Menyiapkan…';
     return;
   }
-  $('sm').textContent=l.length?`${l.length} toko dipilih`:'Belum ada toko dipilih';
+  $('sm').textContent=l.length?`${l.length} toko${adaShopee()?' '+NAMA_PF[pfAktif()]:''} dipilih`:'Belum ada toko dipilih';
   $('ss').textContent=l.length?'Inisial ~-'+(S.aktif||'?'):'Centang toko di tab Toko';
   $('run').disabled=!l.length;
 }
@@ -386,7 +418,7 @@ function renderBanner(){
   if(running()){
     const c=RUN.cur,slug=(c&&c.toko)||activeSlug(),st=slug&&byId(slug);
     b.className='banner run';
-    b.innerHTML=`<span class="spin"></span><div style="flex:1;min-width:0"><div class="big">${st?esc(st.nama):'Menyiapkan toko…'}</div>
+    b.innerHTML=`<span class="spin"></span><div style="flex:1;min-width:0"><div class="big">${st?esc(label(st)):'Menyiapkan toko…'}</div>
       <div class="sub">${c?'Mengetik &amp; mengirim ke pesanan <span class="mono">'+esc(c.no)+'</span>':'Membuka browser &amp; mengambil pesanan belum bayar'}</div></div>
       <div class="sub">Toko ${RUN.idx}/${RUN.n}</div>`;
   }else if(RUN){
@@ -404,7 +436,7 @@ function renderCards(){
     const s=byId(id),c=counts(id),P=RUN&&RUN.per[id];
     const pct=P&&P.total?Math.min(100,Math.round(P.done/P.total*100)):(P&&P.status==='selesai'?100:0);
     return`<button class="lc ${P&&P.status==='jalan'?'now':''} ${fltStore===id?'sel':''}" data-s="${id}">
-      <div class="t"><b>${esc(s.nama)}</b>${P?bd(P.status):''}</div>
+      <div class="t"><b>${esc(s.nama)}</b>${tag(s)}${P?bd(P.status):''}</div>
       ${P?`<div class="pbar"><i style="width:${pct}%"></i></div><div style="font-size:12px;color:var(--mute);margin-top:4px">${P.done}/${P.total} pesanan${P.skip?`<span class="info r" tabindex="0" role="note" data-tip="${P.skip} pesanan dilewati karena sudah pernah dikirim.">i</span>`:''}</div>${P.msg?`<div style="font-size:12px;color:${P.status==='berhenti'?'var(--bad)':'var(--mute)'};margin-top:4px">${esc(P.msg)}</div>`:''}`:''}
       <div class="cnts"><span><b>${c.terkirim}</b> terkirim</span>${c.perlu_dicek?`<span style="color:var(--bad)"><b style="color:var(--bad)">${c.perlu_dicek}</b> perlu dicek</span>`:''}</div></button>`}).join('')
    ||'<div class="empty" style="grid-column:1/-1">Belum ada riwayat pengiriman.</div>';
@@ -418,10 +450,10 @@ function renderTable(){
   const f=filtered();
   $('lcount').textContent=f.length+' entri';
   $('lbody').innerHTML=f.slice(0,200).map(l=>{const st=byId(l.toko),u=umur(l.waktu);
-    return`<tr class="${l.status==='mencoba'?'cur':''}"><td>${fmtMasuk(l.waktu)}<span class="age ${u.old?'old':''}">${u.t}</span></td><td>${esc(st?st.nama:l.toko)}</td>
+    return`<tr class="${l.status==='mencoba'?'cur':''}"><td>${fmtMasuk(l.waktu)}<span class="age ${u.old?'old':''}">${u.t}</span></td><td>${esc(st?label(st):l.toko)}</td>
       <td class="mono">${esc(l.no)}<button class="cp" data-c="${esc(l.no)}" title="Salin" aria-label="Salin ${esc(l.no)}">⧉</button></td><td>${bd(l.status)}</td></tr>`}).join('')
    ||'<tr><td colspan="4" class="empty">Tidak ada entri yang cocok.</td></tr>';
-  $('fStore').innerHTML='<option value="">Semua toko</option>'+S.stores.map(s=>`<option value="${s.id}" ${s.id===fltStore?'selected':''}>${esc(s.nama)}</option>`).join('');
+  $('fStore').innerHTML='<option value="">Semua toko</option>'+S.stores.map(s=>`<option value="${s.id}" ${s.id===fltStore?'selected':''}>${esc(label(s))}</option>`).join('');
 }
 function renderLog(){renderBanner();renderCards();renderTable();renderRun()}
 $('lgrid').onclick=e=>{const c=e.target.closest('[data-s]');if(!c)return;fltStore=fltStore===c.dataset.s?'':c.dataset.s;renderLog()};
@@ -448,7 +480,7 @@ async function refreshLive(){
 }
 setInterval(()=>{if(!document.hidden&&(running()||UI.view==='log'))refreshLive().catch(()=>{})},1500);
 
-function renderAll(){renderStrip();renderGrid();renderRun();renderLog()}
+function renderAll(){renderSeg();renderStrip();renderGrid();renderRun();renderLog()}
 (async()=>{
   try{await loadState();await loadRun();await loadLog();await loadLogin();wasActive=running();if(loginAktif())showLoginDlg()}
   catch(e){toast('Server tidak terhubung. Jalankan lewat follow_up_pembayaran.bat')}

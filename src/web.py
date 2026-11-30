@@ -16,6 +16,7 @@ from . import logs, settings
 from .config import ROOT, WEB_HOST, WEB_PORT
 from .login import LoginManager
 from .service import RunManager, SedangJalan
+from .shopee import toko as toko_shopee
 from .stores import Toko, semua_toko, siapkan_folder, tambah_toko, toko_dari_slug
 from .util import baca_json
 
@@ -41,9 +42,25 @@ def _status_log(status: str, cur: dict | None, slug: str, no: str) -> str | None
     return None
 
 
+PLATFORM = ("tiktok", "shopee")
+
+
+def toko_gabungan() -> list[Toko]:
+    return [*semua_toko(), *toko_shopee.semua_toko()]
+
+
+def _info_toko(t: Toko) -> dict:
+    info = {"id": t.slug, "nama": t.nama, "platform": t.platform, "siap": t.siap(), "pesan": t.pesan()}
+    if t.platform == "shopee":
+        info.update(akun=t.akun, username=t.username)
+    return info
+
+
 def data_state() -> dict:
+    shopee, galat_shopee = toko_shopee.baca_daftar()
     return {
-        "stores": [{"id": t.slug, "nama": t.nama, "siap": t.siap(), "pesan": t.pesan()} for t in semua_toko()],
+        "stores": [_info_toko(t) for t in [*semua_toko(), *shopee]],
+        "shopee": {"galat": galat_shopee},
         **settings.baca(),
     }
 
@@ -52,7 +69,7 @@ def data_log() -> list[dict]:
     snap = MANAGER.snapshot()
     cur = snap["cur"] if snap else None
     out = []
-    for t in semua_toko():
+    for t in toko_gabungan():
         if not t.log_file.exists():
             continue
         for no, e in baca_json(t.log_file, {}).items():
@@ -69,7 +86,7 @@ class Galat(Exception):
 
 
 def _toko(slug: str) -> Toko:
-    t = toko_dari_slug(slug)
+    t = toko_shopee.toko_dari_slug(slug) if slug.startswith(toko_shopee.PREFIKS) else toko_dari_slug(slug)
     if not t:
         raise Galat(404, "Toko tidak ditemukan")
     return t
@@ -88,7 +105,7 @@ def _pesan_valid(teks) -> str:
 
 def api(metode: str, path: str, body: dict) -> tuple[int, dict]:
     """Router API murni (mudah diuji tanpa HTTP)."""
-    m = re.fullmatch(r"/api/stores/([a-z0-9_.\-]+)/(pesan|login)", path)
+    m = re.fullmatch(r"/api/stores/([a-z0-9_.~\-]+)/(pesan|login)", path)
     if metode == "GET" and path == "/api/state":
         return 200, data_state()
     if metode == "GET" and path == "/api/run":
@@ -106,8 +123,12 @@ def api(metode: str, path: str, body: dict) -> tuple[int, dict]:
         return 200, {"ok": True}
     if metode == "POST" and path == "/api/pesan-semua":
         teks = _pesan_valid(body.get("pesan"))
-        for t in semua_toko():
-            t.simpan_pesan(teks)
+        platform = body.get("platform", "tiktok")  # template tidak pernah menyeberang platform
+        if platform not in PLATFORM:
+            raise Galat(400, "Platform tidak dikenal")
+        for t in toko_gabungan():
+            if t.platform == platform:
+                t.simpan_pesan(teks)
         return 200, {"ok": True}
     if metode == "POST" and m and m.group(2) == "login":
         try:
@@ -134,6 +155,8 @@ def api(metode: str, path: str, body: dict) -> tuple[int, dict]:
         slugs = body.get("toko")
         if not isinstance(slugs, list) or not slugs:
             raise Galat(400, "Pilih minimal satu toko")
+        if not all(isinstance(s, str) for s in slugs):
+            raise Galat(400, "Daftar toko tidak valid")
         daftar = [_toko(s) for s in dict.fromkeys(slugs)]
         belum = [t.nama for t in daftar if not t.siap()]
         if belum:

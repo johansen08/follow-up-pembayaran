@@ -1,7 +1,8 @@
 # Follow Up Pembayaran
 
 Aplikasi lokal untuk mengirim pesan pengingat pembayaran ke pembeli TikTok Seller
-(`seller-id.tokopedia.com`) yang pesanannya belum dibayar, untuk beberapa toko sekaligus.
+(`seller-id.tokopedia.com`) dan Shopee (`seller.shopee.co.id`) yang pesanannya belum dibayar, untuk
+beberapa toko sekaligus. Untuk Shopee, baca dulu [docs/shopee.md](docs/shopee.md).
 Pengiriman dilakukan lewat Chrome asli (DrissionPage), dengan pengaman berlapis agar pembeli
 tidak menerima pesan yang sama dua kali.
 
@@ -28,6 +29,7 @@ tidak menerima pesan yang sama dua kali.
 | Dokumen | Isi |
 |---|---|
 | [docs/instalasi.md](docs/instalasi.md) | Prasyarat dan cara memasang |
+| [docs/shopee.md](docs/shopee.md) | Shopee: cara pakai, pengaman, dan rancangan |
 | [docs/penggunaan.md](docs/penggunaan.md) | Memakai UI web: toko, template, inisial, kirim |
 | [docs/login_toko.md](docs/login_toko.md) | Login, login ulang, dan validasi akun |
 | [docs/log_pengiriman.md](docs/log_pengiriman.md) | Membaca tab Log dan arti status |

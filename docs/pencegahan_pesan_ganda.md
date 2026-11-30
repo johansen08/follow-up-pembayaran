@@ -1,5 +1,7 @@
 # Pencegahan pesan ganda dan salah kirim
 
+Lapisan 3-5 di bawah khusus TikTok. Padanan Shopee ada di [shopee.md](shopee.md).
+
 Mengirim pesan yang sama dua kali ke pembeli terasa seperti spam, dan salah kirim ke pembeli lain
 lebih buruk. Pengamannya berlapis, dan semuanya condong ke **tidak mengirim** bila ragu.
 

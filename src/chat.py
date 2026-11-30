@@ -30,6 +30,9 @@ TERKIRIM = "terkirim"          # terbukti muncul di percakapan
 BELUM_KETIK = "belum_ketik"    # gagal sebelum mengetik apa pun / percakapan tak terverifikasi (aman dicoba lagi)
 TIDAK_PASTI = "tidak_pasti"    # Enter sudah ditekan tapi tidak terverifikasi (JANGAN kirim ulang otomatis)
 PERLU_KIRIM = "perlu_kirim"    # hanya dry-run: pesan belum ada di percakapan, akan dikirim bila --kirim
+# Dipakai Shopee:
+SUDAH_DIHUBUNGI = "sudah_dihubungi"  # pembeli baru saja di-FU / kartu pesanan sudah dikirim: lewati
+TAK_LAYAK = "tak_layak"              # pesanan ternyata sudah tidak Belum Bayar: lewati, tidak dicatat
 
 PANJANG_KUNCI = 40             # jumlah karakter awal pesan yang dicocokkan dengan gelembung pesan kita
 TEKS_AWAL_RIWAYAT = "Tidak ada pesan sebelumnya"

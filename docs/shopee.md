@@ -1,0 +1,152 @@
+# Follow-up pembayaran Shopee
+
+Dokumen ini memuat rancangan, dasar datanya (hasil sniff Seller Centre dan pemeriksaan di Chrome
+asli), serta cara memakainya.
+
+## Cara memakai
+
+1. Pastikan project `balas-ulasan-otomatis` ada di `C:\balas-ulasan-otomatis` dan akunnya sudah login.
+   Lokasi lain: buat `data/shopee.json` berisi `{"sumber": "D:\\folder-lain"}`.
+2. Tutup program lain yang memakai profil Chrome Shopee yang sama (mis. balas ulasan akun itu).
+3. Uji tanpa mengirim:
+
+   ```bash
+   python main.py --platform shopee --toko USERNAME_TOKO --limit 3
+   ```
+
+4. Uji kirim **satu** pesanan, lalu cek chat pembelinya secara manual:
+
+   ```bash
+   python main.py --platform shopee --toko USERNAME_TOKO --limit 1 --kirim
+   ```
+
+5. Pemakaian harian lewat UI web: pilih **Shopee** di atas daftar toko, centang toko, **Kirim sekarang**.
+   Hanya toko di platform yang sedang tampil yang dijalankan.
+
+## Toko, akun, dan login
+
+- Daftar toko dibaca dari `config.json` milik `balas-ulasan-otomatis` (`accounts.<akun>.stores`).
+  Aplikasi ini **tidak pernah menulis** berkas itu. Menambah toko Shopee dilakukan di sana.
+- Satu akun = satu profil Chrome + satu port. Beberapa sub toko berbagi login yang sama.
+- Cookies tidak disalin: profil Chrome akun dipakai langsung. Status **Siap** dibaca dari cookie
+  sesi (`SPC_SC_SESSION` / `SPC_SC_OFFLINE_TOKEN`) di profil itu.
+- Tombol **Login** membuka Chrome profil akun. Login (termasuk OTP) dilakukan manual. Berhasil hanya
+  setelah bot bisa masuk ke toko tersebut.
+- Bila sesi kedaluwarsa di tengah jalan, bot mencoba memilih akun yang **sudah tersimpan** di halaman
+  "Pilih Akun". Bot tidak pernah mengetik username, sandi, atau OTP.
+- Profil yang sedang dipakai program lain **ditolak**. Chrome milik program lain tidak diambil alih
+  dan tidak dimatikan. Sebaliknya, selama bot ini berjalan, jangan jalankan balas ulasan pada akun
+  yang sama.
+
+Data milik aplikasi: `data/shopee/stores/<username>/` (`send_log.json`, `store.json` berisi
+`shop_id`, `meta.json` berisi template, `run.lock`). Terpisah total dari `data/stores/` (TikTok).
+
+## Alur satu toko
+
+```
+buka Chrome profil akun (di luar layar)
+ -> /portal/shop -> klik "Detail" pada baris username toko
+ -> buktikan toko aktif lewat API shop_info (nama sama dengan config), ikat shop_id
+ -> buka halaman Belum Bayar (memasang token sesi toko)
+ -> ambil semua pesanan Belum Bayar (hanya membaca)
+ -> buang yang sudah ada di send_log.json
+ -> untuk tiap pesanan, di tab baru:
+      pastikan tab yang dimuat benar-benar Belum Bayar
+      cari No. Pesanan -> klik ikon chat di kartunya -> verifikasi identitas & riwayat
+      putuskan -> klik kotak chat -> catat 'mencoba' -> ketik -> Enter -> verifikasi
+      -> jeda acak 8-20 detik
+```
+
+Run lock, rekonsiliasi `tidak_pasti`, batas 3 gagal beruntun, tombol Hentikan, penjaga macet,
+pemantau captcha, dan pop-up peringatan sama dengan TikTok (`src/runner.py`).
+
+## Temuan dari data
+
+| Temuan | Dipakai untuk |
+|---|---|
+| Belum Bayar = `search_order_list_index` dengan `order_list_tab: 200`, 40 per halaman | Ambil pesanan |
+| Rincian = `get_order_list_card_list`, 5 pesanan per permintaan | No. pesanan, pembeli, total, status |
+| Kartu memuat `buyer_info.user_id` dan `username` (tidak disamarkan) | Bukti identitas pembeli |
+| Klik ikon chat mengirim `conversation/redirection` (`user_id`, `shop_id`) dan dijawab `to_id` | Memastikan percakapan benar |
+| Riwayat `conversations/<id>/messages`, 20 terbaru, memuat `from_shop_id`, `source_content.order_id`, waktu | Deteksi duplikat |
+| Sebagian teks FU **tidak** memuat `order_id` | Deteksi tidak boleh hanya mengandalkan tautan pesanan |
+| Kirim pertama menghasilkan dua request: kartu pesanan, lalu teks | "Terkirim" hanya dari request teks |
+| API pesanan menjawab 403 `token not found` sebelum halaman pesanan dimuat | Halaman dimuat dulu |
+| Tur onboarding memaksa halaman ke tab **Semua** dan membuang `?type=unpaid` | Tab dibuktikan dari request |
+| Pada tur itu, tab **tampak** pindah ke Belum Bayar tetapi permintaannya tetap tab Semua | Tampilan tidak dipercaya |
+
+Pembacaan daftar pesanan memakai `fetch()` di konteks halaman. Pengiriman chat **selalu** lewat UI,
+tidak pernah lewat API langsung.
+
+## Pencegahan pesan ganda dan salah kirim
+
+Di atas lapisan bersama (log per pesanan, kunci per toko, catat sebelum mengetik, berhenti saat tidak
+pasti, lihat [pencegahan_pesan_ganda.md](pencegahan_pesan_ganda.md)):
+
+1. **Tab Belum Bayar dibuktikan dari request**, saat halaman dimuat dan saat mencari pesanan. Tanpa
+   ini pesanan yang sudah dibayar bisa ikut ditemukan.
+2. **Pesanan dicek ulang** tepat sebelum chat dibuka. Sudah tidak Belum Bayar: dilewati, tidak
+   dicatat, tidak dihitung gagal.
+3. **Kartu harus tepat satu** dengan No. Pesanan dan username yang persis sama.
+4. **Identitas dari jaringan**: `user_id` pembeli dan `shop_id` toko harus cocok pada permintaan dan
+   jawaban buka chat; semua pesan riwayat harus milik percakapan itu; nama di header minichat harus
+   sama dengan username.
+5. **Keputusan duplikat** (hanya pesan dari toko yang dihitung):
+
+   | Kondisi di riwayat | Hasil |
+   |---|---|
+   | Teks FU bertaut ke pesanan ini | `sudah_ada` (boleh menandai `terkirim`) |
+   | Teks FU apa pun sejak pesanan dibuat atau dalam 24 jam terakhir | `sudah_dihubungi`, tidak dikirim |
+   | Kartu pesanan ini sudah dikirim toko | `sudah_dihubungi`, tidak dikirim |
+   | Hanya FU lama untuk pesanan lain | Boleh dikirim |
+
+   "Teks FU" = memuat 40 karakter awal template aktif **atau** template bawaan. Tanggal pesanan
+   dibaca dari 6 digit awal No. Pesanan (WIB). Bila tidak terbaca, FU kapan pun dianggap baru.
+6. **Riwayat harus cukup**: bila 20 pesan yang termuat belum menjangkau batas waktu di atas, bot
+   tidak mengirim.
+7. **Pemeriksaan tidak bisa mengirim**: dry-run dan rekonsiliasi memblokir endpoint kirim dan
+   "sedang mengetik" di level browser sebelum halaman dimuat.
+8. **Sebelum Enter**: isi kotak harus sama persis, fokus keyboard di kotak itu, header masih pembeli
+   yang sama.
+9. **Terkirim** hanya bila server menjawab request kirim teks dengan pembeli dan teks yang benar.
+   Bila jawabannya tidak tertangkap, chat dibaca ulang (diblokir untuk kirim) dan hanya FU yang
+   bertaut ke pesanan ini yang diterima. Request menuju pembeli lain selalu menghentikan toko.
+
+## Perbedaan dengan TikTok
+
+- Satu pembeli dengan dua pesanan hanya menerima satu pesan per periode (pesanan kedua dilewati).
+- Pembeli lama yang pernah di-FU untuk pesanan **sebelumnya** tetap di-FU untuk pesanan baru.
+
+## Batas yang perlu diketahui
+
+- Follow-up manual dengan kalimat yang sama sekali berbeda dan tanpa kartu pesanan tidak dikenali.
+- Membuka chat menandai pesan pembeli sebagai **terbaca**, dan Shopee dapat menampilkan notifikasi
+  "CS Admin telah bergabung". Ini juga terjadi saat dry-run, sama seperti membuka chat manual.
+- Halaman captcha Shopee belum pernah terekam. Deteksinya (halaman `/verify/` atau elemen captcha)
+  belum diuji pada captcha asli.
+- Teks tombol dan status bergantung pada bahasa Seller Centre (Indonesia atau Inggris untuk status;
+  "Detail" dan "Akun Utama/Sub Akun" harus Indonesia). Bila berubah, bot berhenti, bukan menebak.
+
+## Pemecahan masalah
+
+| Pesan | Arti dan solusi |
+|---|---|
+| Chrome akun Shopee 'x' sedang dipakai program lain | Tutup balas ulasan / login akun itu, lalu ulangi |
+| Sesi Shopee habis | Klik **Login** pada kartu toko |
+| Gagal masuk toko 'X' | Cek `name` dan username toko di `config.json` |
+| shop_id sesi != yang tersimpan | Nama toko di config menunjuk toko lain. Hapus `store.json` hanya bila disengaja |
+| halaman pesanan tidak terbuka di tab Belum Bayar | Ada popup/tur baru. Buka halaman pesanan manual sekali, tutup popupnya |
+| riwayat chat terlalu panjang | Cek chat pesanan itu manual |
+| N pesanan belum bayar tidak bisa dibaca | Format atau bahasa Seller Centre berubah; aplikasi perlu diperbarui |
+
+## Modul
+
+| Berkas (`src/shopee/`) | Peran |
+|---|---|
+| `toko.py` | Daftar toko dari config, folder data, pengikatan `shop_id` |
+| `status.py` | Status login dari cookie profil |
+| `sesi.py` | Chrome profil akun, pemulihan login, pindah sub toko, panggilan API baca |
+| `orders.py` | Pesanan belum bayar |
+| `chat.py` | Verifikasi, keputusan duplikat, kirim |
+| `runner.py` | Sambungan ke alur bersama `src/runner.py` |
+| `login.py`, `captcha.py` | Login manual dan deteksi captcha |

@@ -1,12 +1,13 @@
 # Baris perintah
 
 ```bash
-python main.py [--toko NAMA] [--kirim] [--limit N] [--pesan TEKS]
+python main.py [--platform tiktok|shopee] [--toko NAMA] [--kirim] [--limit N] [--pesan TEKS]
 ```
 
 | Opsi | Arti |
 |---|---|
-| `--toko NAMA` | Nama toko, boleh diulang. Bawaan: semua toko yang punya `cookies.json` |
+| `--platform` | `tiktok` (bawaan) atau `shopee` ([shopee.md](shopee.md)) |
+| `--toko NAMA` | Nama toko (Shopee: username atau nama), boleh diulang. Bawaan: semua toko siap di platform itu |
 | `--kirim` | Benar-benar mengirim. **Tanpa opsi ini adalah dry-run** |
 | `--limit N` | Maksimal N pesanan per toko (0 = semua) |
 | `--pesan TEKS` | Ganti teks pesan (bawaan: `PESAN_DEFAULT` di `src/config.py`, berakhir `~-f`) |
