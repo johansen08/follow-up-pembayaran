@@ -61,7 +61,11 @@ def _port_terpakai() -> bool:
 
 def _kerja_chrome(toko: Toko, lapor: Callable[[str, str], None], batal: threading.Event) -> str:
     """Return 'berhasil' / 'dibatalkan'; raise LoginGagal/RuntimeError bila gagal."""
+    toko.dir.mkdir(parents=True, exist_ok=True)
     with runner._kunci(toko):  # cegah run bot pada toko yang sama selama login
+        if toko.platform == "shopee":
+            from .shopee.login import kerja_chrome
+            return kerja_chrome(toko, lapor, batal)
         co = opsi_browser(toko.profile_dir)
         browser = Chromium(co)
         try:

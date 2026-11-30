@@ -1,0 +1,544 @@
+"""Follow-up lewat minichat Shopee Seller Centre.
+
+Alur satu pesanan (satu tab baru): tab Belum Bayar -> cari No. Pesanan -> klik ikon chat di kartu
+pesanan -> minichat terbuka -> putuskan -> ketik -> Enter -> verifikasi.
+
+Pencegahan pesan ganda / salah kirim (di atas send_log.json milik runner):
+  1. Pesanan dicari lagi tepat sebelum chat dibuka. Sudah tidak Belum Bayar -> tidak dikirim.
+  2. IDENTITAS dibuktikan dari jaringan, bukan tampilan: request & respons `conversation/redirection`
+     harus memuat buyer_user_id pesanan dan shop_id toko aktif; riwayat harus milik percakapan itu;
+     nama di header minichat harus sama dengan username pembeli.
+  3. RIWAYAT harus cukup jauh ke belakang (sampai sebelum pesanan dibuat dan minimal 24 jam).
+     Bila tidak, tidak dikirim.
+  4. Pemeriksaan (dry-run & rekonsiliasi) memblokir request kirim di level browser.
+  5. 'mencoba' dicatat sebelum mengetik; isi kotak ketik harus sama persis sebelum Enter.
+  6. "Terkirim" hanya bila respons server atas request kirim memuat pembeli dan teks yang benar.
+"""
+
+from __future__ import annotations
+
+import re
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Callable
+from urllib.parse import parse_qs, urlparse
+
+from .. import logs
+from ..browser import KUNCI_TAB
+from ..chat import (BELUM_KETIK, PANJANG_KUNCI, PERLU_KIRIM, SUDAH_ADA, SUDAH_DIHUBUNGI, TAK_LAYAK, TERKIRIM,
+                    TIDAK_PASTI, _ringkas_error, _tutup_tab)
+from ..config import PESAN_DEFAULT
+from . import sesi
+from .config import BATAS_RIWAYAT, BLOKIR_KIRIM, TAB_BELUM_BAYAR, URL_BELUM_BAYAR
+
+WIB = timezone(timedelta(hours=7))
+MARGIN_AWAL_HARI = 2 * 3600
+JENDELA_BARU_DIKIRIM = 24 * 3600
+
+T_CARI = "api/v3/order/search_order_list_index"
+T_REDIRECT = "mini/conversation/redirection"
+T_RIWAYAT = "/messages?shop_id="
+T_KIRIM = "mini/messages?"
+SEL_INPUT = ('css:textarea[placeholder="Tulis pesan"]', "css:#shopee-chat-content-container textarea")
+
+_JS_FOKUS = "return document.activeElement === this;"
+_JS_HEADER = r"""
+let e = this, d = null;
+while (e && !d) { e = e.parentElement; d = e && e.querySelector('.shopee-react-dropdown'); }
+return d ? (d.innerText || '').trim() : '';
+"""
+
+
+class Ditolak(Exception):
+    """Pemeriksaan tidak lolos sebelum mengetik: aman, tidak ada yang dikirim."""
+
+
+# ---------------------------------------------------------------- keputusan (fungsi murni)
+def _normal(teks) -> str:
+    return re.sub(r"\s+", " ", str(teks or "")).strip()
+
+
+def kunci_pesan(pesan: str) -> set[str]:
+    """Awalan teks yang dikenali sebagai follow-up: template aktif dan template bawaan."""
+    return {k for k in (_normal(t)[:PANJANG_KUNCI].casefold() for t in (pesan, PESAN_DEFAULT)) if k}
+
+
+def awal_hari_pesanan(order_sn: str) -> float | None:
+    """No. Pesanan Shopee diawali tanggal pesan (YYMMDD, WIB)."""
+    try:
+        tgl = datetime.strptime(str(order_sn)[:6], "%y%m%d").replace(tzinfo=WIB)
+    except ValueError:
+        return None
+    return tgl.timestamp() - MARGIN_AWAL_HARI
+
+
+def batas_waktu(order_sn: str, sekarang: float) -> float | None:
+    """Follow-up sejak waktu ini dianggap 'baru saja'. None = tanggal pesanan tidak diketahui."""
+    awal = awal_hari_pesanan(order_sn)
+    return None if awal is None or awal > sekarang + 86400 else min(awal, sekarang - JENDELA_BARU_DIKIRIM)
+
+
+def _waktu(m: dict) -> float:
+    try:
+        return float(m["created_timestamp"])
+    except (KeyError, TypeError, ValueError):
+        return float("inf")  # waktu tidak diketahui dianggap baru (condong tidak kirim)
+
+
+def _dari_toko(m: dict, shop_id: str) -> bool:
+    return str(m.get("from_shop_id")) == str(shop_id)
+
+
+def _id_sumber(m: dict) -> str:
+    return str((m.get("source_content") or {}).get("order_id") or "")
+
+
+def cari_fu(riwayat: list[dict], pesanan: dict, pesan: str, sekarang: float) -> str | None:
+    """SUDAH_ADA = follow-up untuk pesanan INI terbukti ada.
+    SUDAH_DIHUBUNGI = jangan kirim: pembeli baru saja menerima follow-up, atau kartu pesanan ini sudah
+    dikirim toko. None = belum pernah, boleh kirim (bila riwayat cukup)."""
+    oid = str(pesanan["id_angka"])
+    batas = batas_waktu(pesanan["order_id"], sekarang)
+    kunci = kunci_pesan(pesan)
+    dihubungi = False
+    for m in riwayat:
+        if not _dari_toko(m, pesanan["shop_id"]):
+            continue
+        isi = m.get("content") or {}
+        if m.get("type") == "text":
+            teks = _normal(isi.get("text")).casefold()
+            if any(k in teks for k in kunci):
+                if _id_sumber(m) == oid:
+                    return SUDAH_ADA
+                if batas is None or _waktu(m) >= batas:
+                    dihubungi = True
+        elif m.get("type") == "order" and str(isi.get("order_id")) == oid:
+            dihubungi = True
+    return SUDAH_DIHUBUNGI if dihubungi else None
+
+
+def riwayat_cukup(riwayat: list[dict], pesanan: dict, sekarang: float) -> bool:
+    """True bila semua pesan sejak batas waktu pasti sudah termasuk."""
+    if len(riwayat) < BATAS_RIWAYAT:
+        return True
+    batas = batas_waktu(pesanan["order_id"], sekarang)
+    return batas is not None and min(_waktu(m) for m in riwayat) < batas
+
+
+def periksa_percakapan(permintaan, jawaban, pesanan: dict) -> str | None:
+    """None bila respons redirection terbukti membuka percakapan pembeli pesanan ini."""
+    pembeli, toko = str(pesanan["id_pembeli"]), str(pesanan["shop_id"])
+    if not isinstance(permintaan, dict) or str(permintaan.get("user_id")) != pembeli \
+            or str(permintaan.get("shop_id")) != toko:
+        return "permintaan buka chat bukan untuk pembeli/toko pesanan ini"
+    if not isinstance(jawaban, dict) or not jawaban.get("id"):
+        return "respons buka chat tidak berisi percakapan"
+    if str(jawaban.get("to_id")) != pembeli or str(jawaban.get("shop_id")) != toko:
+        return "percakapan yang dibuka bukan milik pembeli pesanan ini"
+    if jawaban.get("to_name") and jawaban["to_name"] != pesanan["pembeli"]:
+        return "nama pembeli percakapan tidak cocok"
+    if jawaban.get("is_blocked") or jawaban.get("msg_limited"):
+        return "chat dengan pembeli ini diblokir/dibatasi"
+    return None
+
+
+def periksa_riwayat(riwayat, percakapan: str, pesanan: dict) -> str | None:
+    if not isinstance(riwayat, list):
+        return "riwayat chat tidak terbaca"
+    pembeli = str(pesanan["id_pembeli"])
+    for m in riwayat:
+        if not isinstance(m, dict) or str(m.get("conversation_id")) != percakapan \
+                or pembeli not in (str(m.get("from_id")), str(m.get("to_id"))):
+            return "riwayat berisi pesan dari percakapan lain"
+    return None
+
+
+# ---------------------------------------------------------------- browser
+class Penyadap:
+    """Antrean paket jaringan satu tab; paket yang belum cocok disimpan untuk dicari lagi."""
+
+    def __init__(self, tab, jam: Callable = None):
+        self.tab, self.jam, self.simpan = tab, jam, []
+        tab.listen.start([T_CARI, T_REDIRECT, T_RIWAYAT, T_KIRIM])
+
+    def tunggu(self, cocok: Callable, batas: float):
+        jam = self.jam or time.monotonic
+        selesai = jam() + batas
+        while True:
+            for p in self.simpan:
+                if cocok(p):
+                    self.simpan.remove(p)
+                    return p
+            sisa = selesai - jam()
+            if sisa <= 0:
+                return None
+            p = self.tab.listen.wait(timeout=min(sisa, 1.0), raise_err=False)
+            if p:
+                self.simpan.append(p)
+
+    def bersihkan(self) -> None:
+        self.simpan.clear()
+        self.tab.listen.clear()
+
+
+def _jawaban(paket):
+    try:
+        return paket.response.body
+    except AttributeError:  # request gagal/diblokir: tidak ada respons
+        return None
+
+
+def _permintaan(paket):
+    try:
+        return paket.request.postData
+    except AttributeError:
+        return None
+
+
+def _cari_input(tab, tunggu: float = 10.0):
+    batas = time.monotonic() + tunggu
+    while True:
+        for sel in SEL_INPUT:
+            try:
+                el = tab.ele(sel, timeout=1)
+            except KeyError:  # bug DrissionPage saat halaman berpindah ('searchId')
+                continue
+            if el:
+                return el
+        if time.monotonic() >= batas:
+            return None
+        time.sleep(0.3)
+
+
+def _header(box) -> str:
+    try:
+        return box.run_js(_JS_HEADER) or ""
+    except Exception:
+        return ""
+
+
+def _tunggu_header(box, pembeli: str, tunggu: float = 10.0) -> bool:
+    batas = time.monotonic() + tunggu
+    while True:
+        if _header(box) == pembeli:
+            return True
+        if time.monotonic() >= batas:
+            return False
+        time.sleep(0.5)
+
+
+def _kartu_pesanan(tab, pesanan: dict, tunggu: float = 20.0):
+    """Tombol chat pada SATU kartu yang nomor pesanan dan pembelinya persis cocok."""
+    batas = time.monotonic() + tunggu
+    while True:
+        try:
+            cocok = []
+            for kepala in tab.eles('css:[data-testid="order-card-header"]', timeout=1):
+                sn = kepala.ele("css:.order-sn", timeout=0)
+                nama = kepala.ele("css:.buyer-username", timeout=0)
+                if sn and nama and sn.text.split()[-1:] == [pesanan["order_id"]] \
+                        and nama.text.strip() == pesanan["pembeli"]:
+                    cocok.append(kepala.ele('css:[data-testid="buyer-chat-action"]', timeout=0))
+            if len(cocok) == 1 and cocok[0]:
+                return cocok[0]
+        except Exception:  # daftar sedang dirender ulang
+            pass
+        if time.monotonic() >= batas:
+            return None
+        time.sleep(0.5)
+
+
+# Hanya popup tur (punya penanda langkah "1/2"), supaya tidak pernah menekan "OK" dialog lain.
+_JS_TUTUP_TUR = r"""
+const p = [...document.querySelectorAll('.eds-popover__content')]
+  .find(e => e.offsetParent && /(^|\s)\d\s*\/\s*\d(\s|$)/.test(e.innerText) && e.querySelector('button'));
+if (!p) return false;
+const b = [...p.querySelectorAll('button')]
+  .find(x => /^(berikutnya|ok|oke|selesai|mengerti|next|got it)$/i.test(x.innerText.trim()));
+if (!b) return false;
+b.click();
+return true;
+"""
+
+
+def _tutup_tur(tab) -> None:
+    for _ in range(6):
+        if tab.run_js(_JS_TUTUP_TUR) is not True:
+            return
+        time.sleep(1.5)
+
+
+def _muatan_daftar(p) -> bool:
+    isi = _permintaan(p)
+    return T_CARI in p.url and isinstance(isi, dict) and not isi.get("search_param")
+
+
+def _pastikan_belum_bayar(tab, sadap: Penyadap) -> None:
+    """Buktikan dari request bahwa halaman memuat tab Belum Bayar. Tampilan tidak bisa dipercaya:
+    tur onboarding Seller Centre memaksa halaman ke tab 'Semua' (dan tab yang tampak aktif bisa
+    berbeda dengan yang diminta). Tur diselesaikan, lalu halaman dimuat ulang."""
+    for percobaan in (1, 2):
+        paket = sadap.tunggu(_muatan_daftar, 30)
+        if paket and _permintaan(paket).get("order_list_tab") == TAB_BELUM_BAYAR:
+            time.sleep(2)  # biarkan daftar awal selesai dimuat supaya tidak menimpa hasil pencarian
+            return
+        if sesi.di_halaman_login(tab.url):
+            raise Ditolak(sesi.PESAN_SESI_HABIS)
+        if percobaan == 1:
+            time.sleep(2)
+            _tutup_tur(tab)
+            sadap.bersihkan()
+            tab.get(URL_BELUM_BAYAR)
+    raise Ditolak("halaman pesanan tidak terbuka di tab Belum Bayar")
+
+
+def _cari_pesanan(tab, sadap: Penyadap, pesanan: dict) -> str | None:
+    """Cari No. Pesanan di tab Belum Bayar. TAK_LAYAK bila server menyatakan sudah tidak ada."""
+    kolom = tab.ele('css:[data-testid="order-list-search-input"] input', timeout=30)
+    if not kolom:
+        if sesi.di_halaman_login(tab.url):
+            raise Ditolak(sesi.PESAN_SESI_HABIS)
+        raise Ditolak("kolom pencarian pesanan tidak ditemukan")
+    _pastikan_belum_bayar(tab, sadap)
+    kolom = tab.ele('css:[data-testid="order-list-search-input"] input', timeout=10)  # bisa dirender ulang
+    if not kolom:
+        raise Ditolak("kolom pencarian pesanan tidak ditemukan")
+    sadap.bersihkan()
+    kolom.input(pesanan["order_id"], clear=True)
+    time.sleep(0.3)
+    tombol = tab.ele('css:[data-testid="order-list-search"]', timeout=5)
+    if not tombol:
+        raise Ditolak("tombol cari pesanan tidak ditemukan")
+    tombol.click(by_js=True)
+
+    def hasil_cari(p):
+        isi = _permintaan(p)
+        return T_CARI in p.url and isinstance(isi, dict) \
+            and (isi.get("search_param") or {}).get("keyword") == pesanan["order_id"]
+
+    paket = sadap.tunggu(hasil_cari, 20)
+    # WAJIB: pencarian di tab lain juga menemukan pesanan yang sudah dibayar
+    if paket and _permintaan(paket).get("order_list_tab") != TAB_BELUM_BAYAR:
+        raise Ditolak("pencarian tidak berjalan di tab Belum Bayar")
+    jawab = _jawaban(paket) if paket else None
+    if not isinstance(jawab, dict) or jawab.get("code") != 0:
+        raise Ditolak("hasil pencarian pesanan tidak diterima")
+    ids = [e.get("order_id") for e in (jawab.get("data") or {}).get("index_list") or []]
+    if pesanan["id_angka"] not in ids:
+        return TAK_LAYAK
+    return None
+
+
+def _periksa(tab, sadap: Penyadap, pesanan: dict, pesan: str):
+    """Return (keputusan, kotak input, id percakapan). Keputusan: PERLU_KIRIM / SUDAH_ADA /
+    SUDAH_DIHUBUNGI / TAK_LAYAK. Raise Ditolak bila tidak bisa diverifikasi."""
+    if _cari_pesanan(tab, sadap, pesanan):
+        print("   - pesanan sudah tidak berstatus Belum Bayar, tidak dikirim")
+        return TAK_LAYAK, None, None
+    tombol = _kartu_pesanan(tab, pesanan)
+    if not tombol:
+        raise Ditolak("kartu pesanan dengan nomor & pembeli yang cocok tidak ditemukan")
+    sadap.bersihkan()
+    tombol.click(by_js=True)
+
+    pembeli = str(pesanan["id_pembeli"])
+    paket = sadap.tunggu(lambda p: T_REDIRECT in p.url and isinstance(_permintaan(p), dict)
+                         and str(_permintaan(p).get("user_id")) == pembeli, 25)
+    if not paket:
+        raise Ditolak("minichat tidak merespons klik tombol chat")
+    jawab = _jawaban(paket)
+    alasan = periksa_percakapan(_permintaan(paket), jawab, pesanan)
+    if alasan:
+        raise Ditolak(alasan)
+    percakapan = str(jawab["id"])
+
+    def riwayat_ini(p):
+        alamat = urlparse(p.url)
+        q = parse_qs(alamat.query)
+        return alamat.path.endswith(f"/mini/conversations/{percakapan}/messages") \
+            and q.get("shop_id") == [str(pesanan["shop_id"])] and q.get("offset") == ["0"]
+
+    paket = sadap.tunggu(riwayat_ini, 25)
+    if not paket:
+        raise Ditolak("riwayat chat tidak termuat")
+    riwayat = _jawaban(paket)
+    alasan = periksa_riwayat(riwayat, percakapan, pesanan)
+    if alasan:
+        raise Ditolak(alasan)
+
+    box = _cari_input(tab)
+    if not box:
+        raise Ditolak("kotak input chat tidak ditemukan")
+    if not _tunggu_header(box, pesanan["pembeli"]):
+        raise Ditolak("nama di header minichat bukan pembeli pesanan ini")
+
+    sekarang = time.time()
+    keputusan = cari_fu(riwayat, pesanan, pesan, sekarang)
+    if keputusan:
+        return keputusan, box, percakapan
+    if not riwayat_cukup(riwayat, pesanan, sekarang):
+        raise Ditolak("riwayat chat terlalu panjang, tidak bisa memastikan pesan belum pernah dikirim")
+    return PERLU_KIRIM, box, percakapan
+
+
+def _buka(browser, hanya_baca: bool):
+    tab = sesi.tab_baru(browser, BLOKIR_KIRIM if hanya_baca else None)
+    try:
+        sadap = Penyadap(tab)
+        tab.get(URL_BELUM_BAYAR)
+    except Exception:
+        with KUNCI_TAB:
+            tab.close()
+        raise
+    return tab, sadap
+
+
+def periksa_lewat_ui(browser, pesanan: dict, pesan: str, percobaan: int = 2,
+                     sebelum_tutup: Callable[[], object] | None = None) -> str:
+    """Hanya membaca: request kirim diblokir di level browser, tidak mengetik, tidak menulis log."""
+    for ke in range(1, percobaan + 1):
+        tab = None
+        try:
+            tab, sadap = _buka(browser, hanya_baca=True)
+            return _periksa(tab, sadap, pesanan, pesan.strip())[0]
+        except Ditolak as e:
+            print(f"   ! {e}")
+            return BELUM_KETIK
+        except Exception as e:
+            print(f"   ! error browser saat cek chat ({_ringkas_error(e)}), percobaan {ke}/{percobaan}")
+            logs.galat(f"cek chat Shopee {pesanan['order_id']} percobaan {ke}/{percobaan}", e)
+        finally:
+            if tab:
+                _tutup_tab(tab, sebelum_tutup)
+    return BELUM_KETIK
+
+
+def kirim_lewat_ui(browser, pesanan: dict, pesan: str, sebelum_ketik: Callable[[], None],
+                   percobaan: int = 2, sebelum_tutup: Callable[[], object] | None = None) -> str:
+    """Error teknis sebelum mengetik diulang (aman) lalu BELUM_KETIK; setelah mengetik -> TIDAK_PASTI
+    dan tidak pernah dikirim ulang otomatis. Bila Enter sudah ditekan tetapi respons server tidak
+    tertangkap, chat dibuka lagi HANYA UNTUK DIBACA: TERKIRIM bila pesan untuk pesanan ini terbukti ada."""
+    dicatat, ditekan = [], []
+    hasil = _coba_kirim(browser, pesanan, pesan, sebelum_ketik, dicatat, ditekan, percobaan, sebelum_tutup)
+    if hasil == TIDAK_PASTI and ditekan:
+        print("   - memastikan lewat riwayat chat (hanya membaca)")
+        time.sleep(3)
+        if periksa_lewat_ui(browser, pesanan, pesan, percobaan=1, sebelum_tutup=sebelum_tutup) == SUDAH_ADA:
+            return TERKIRIM
+    return hasil
+
+
+def _coba_kirim(browser, pesanan: dict, pesan: str, sebelum_ketik: Callable[[], None], dicatat: list,
+                ditekan: list, percobaan: int, sebelum_tutup: Callable[[], object] | None) -> str:
+    def tandai():
+        sebelum_ketik()
+        dicatat.append(1)
+
+    for ke in range(1, percobaan + 1):
+        tab = None
+        try:
+            tab, sadap = _buka(browser, hanya_baca=False)
+            return _kirim(tab, sadap, pesanan, pesan.strip(), tandai, ditekan)
+        except Ditolak as e:
+            print(f"   ! {e}, tidak dikirim")
+            return TIDAK_PASTI if dicatat else BELUM_KETIK
+        except Exception as e:
+            print(f"   ! error browser saat kirim ({_ringkas_error(e)})")
+            logs.galat(f"kirim Shopee {pesanan['order_id']} percobaan {ke}/{percobaan} "
+                       f"(sudah mengetik: {bool(dicatat)})", e)
+            if dicatat:
+                return TIDAK_PASTI
+            print(f"   percobaan {ke}/{percobaan}")
+        finally:
+            if tab:
+                _tutup_tab(tab, sebelum_tutup)
+    return BELUM_KETIK
+
+
+def _siap_diketik(box) -> bool:
+    for _ in range(10):
+        try:
+            box.click()  # hanya memfokuskan, tidak mengirim
+            return True
+        except Exception as e:
+            print(f"   ! kotak input belum bisa diklik ({' '.join(str(e).split())[:60]}), coba lagi")
+            time.sleep(0.5)
+    return False
+
+
+def _berfokus(box) -> bool:
+    """Enter masuk ke elemen yang berfokus, jadi harus terbukti kotak chat ini."""
+    try:
+        return box.run_js(_JS_FOKUS) is True
+    except Exception:
+        return False
+
+
+def _kosongkan(box) -> None:
+    try:
+        box.clear()
+    except Exception:
+        pass
+
+
+def _kirim(tab, sadap: Penyadap, pesanan: dict, pesan: str, sebelum_ketik: Callable[[], None],
+           ditekan: list) -> str:
+    keputusan, box, percakapan = _periksa(tab, sadap, pesanan, pesan)
+    if keputusan != PERLU_KIRIM:
+        return keputusan
+    try:
+        tab.set.activate()  # tab di latar bisa belum punya layout
+    except Exception:
+        pass
+    if not _siap_diketik(box):
+        print("   ! kotak input chat tidak bisa diklik, tidak dikirim (aman dicoba lagi)")
+        return BELUM_KETIK
+    if _header(box) != pesanan["pembeli"]:
+        print("   ! minichat berpindah percakapan, tidak dikirim")
+        return BELUM_KETIK
+
+    sadap.bersihkan()
+    sebelum_ketik()  # titik tanpa jalan kembali: mulai dari sini pesanan dianggap sudah dicoba
+    box.input(pesan, clear=True)
+    time.sleep(0.5)
+    if _normal(box.value) != _normal(pesan) or _header(box) != pesanan["pembeli"] or not _berfokus(box):
+        _kosongkan(box)
+        print("   ! isi kotak ketik / fokus / percakapan tidak sesuai, Enter TIDAK ditekan")
+        return TIDAK_PASTI
+    ditekan.append(1)
+    tab.actions.key_down("ENTER").key_up("ENTER")
+    return verifikasi_kirim(sadap, pesanan, percakapan, pesan, bisa_dipastikan=ditekan)
+
+
+def verifikasi_kirim(sadap: Penyadap, pesanan: dict, percakapan: str, pesan: str, batas: float = 30.0,
+                     bisa_dipastikan: list | None = None) -> str:
+    """TERKIRIM hanya bila server menjawab request kirim TEKS kita dengan pembeli yang benar.
+    (Shopee mengirim kartu pesanan lebih dulu sebagai request terpisah; itu bukan bukti.)"""
+    pembeli = str(pesanan["id_pembeli"])
+    jam = sadap.jam or time.monotonic
+    selesai = jam() + batas
+    while True:
+        paket = sadap.tunggu(lambda p: T_KIRIM in p.url and getattr(p, "method", "") == "POST",
+                             max(0.0, selesai - jam()))
+        if not paket:
+            print("   ! respons pengiriman tidak diterima")
+            return TIDAK_PASTI
+        isi = _permintaan(paket)
+        if not isinstance(isi, dict):
+            continue
+        if str(isi.get("to_id")) != pembeli:
+            logs.log.error("PERIKSA SEGERA: pesan untuk pesanan %s terkirim ke user_id lain", pesanan["order_id"])
+            print("   !! PERIKSA SEGERA: request kirim menuju pembeli lain")
+            if bisa_dipastikan is not None:
+                bisa_dipastikan.clear()  # harus dicek manusia, jangan "diluluskan" lewat riwayat
+            return TIDAK_PASTI
+        if isi.get("type") != "text":
+            continue
+        jawab = _jawaban(paket)
+        if str(isi.get("conversation_id")) == percakapan \
+                and _normal((isi.get("content") or {}).get("text")) == _normal(pesan) \
+                and isinstance(jawab, dict) and jawab.get("id") and str(jawab.get("to_id")) == pembeli \
+                and jawab.get("type") == "text":
+            return TERKIRIM
+        print(f"   ! server tidak mengonfirmasi pesan: {str(jawab)[:150]}")
+        return TIDAK_PASTI

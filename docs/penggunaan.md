@@ -8,6 +8,11 @@ Rinciannya di [pemecahan_masalah.md](pemecahan_masalah.md#jendela-chrome-bot).
 
 ## Tab Toko
 
+Pemilih **TikTok / Shopee** di atas daftar toko menentukan toko yang tampil. **Kirim sekarang** dan
+*Terapkan ke semua toko* hanya berlaku untuk platform yang sedang tampil. Toko Shopee dibaca dari
+konfigurasi akun, jadi tidak ada tombol tambah toko di sana ([shopee.md](shopee.md)). Bagian di bawah
+menjelaskan toko TikTok; kartu Shopee bekerja sama.
+
 Pertama kali, daftar toko kosong: klik **＋ Tambah toko**, isi nama toko, lalu klik **Login** pada kartunya.
 
 - **Kartu toko** menampilkan status **Siap** (cookies ada) atau **Belum login**, serta

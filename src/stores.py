@@ -15,6 +15,8 @@ from .util import baca_json, tulis_json
 class Toko:
     nama: str
 
+    platform = "tiktok"  # atribut kelas (bukan field); TokoShopee menimpanya
+
     @property
     def slug(self) -> str:
         """Nama folder: huruf kecil kebab-case, mis. 'TOKO SAYA' -> 'toko-saya'."""
@@ -51,6 +53,10 @@ class Toko:
 
     def siap(self) -> bool:
         return self.cookies_file.exists()
+
+    @property
+    def alasan_belum_siap(self) -> str:
+        return "Belum login (cookies.json belum ada)"
 
     def pesan(self) -> str:
         return baca_json(self.meta_file, {}).get("pesan") or PESAN_TEMPLATE
