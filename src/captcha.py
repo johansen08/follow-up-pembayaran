@@ -17,7 +17,7 @@ import time
 from typing import Callable
 
 from . import captcha_log, jendela, logs, notif
-from .browser import KUNCI_TAB
+from .browser import kunci_tab
 
 CAPTCHA_SELECTOR = (
     'xpath://div[@id="captcha_container" '
@@ -55,7 +55,7 @@ def _terlihat_di_tab(tab) -> bool:
 def tab_bercaptcha(browser):
     """Tab yang sedang menampilkan captcha, atau None. Kesalahan (browser ditutup, CDP bentrok) = None."""
     try:
-        with KUNCI_TAB:
+        with kunci_tab(browser):
             tabs = browser.get_tabs()
         return next((t for t in tabs if _terlihat_di_tab(t)), None)
     except Exception:
@@ -68,8 +68,10 @@ class Pemantau:
     def __init__(self, browser, nama_toko: str, hook: Callable[[dict], None] | None = None,
                  cek: Callable[[object], object] = tab_bercaptcha, interval: float = INTERVAL,
                  beri_tahu: Callable[[str, str], None] = notif.peringatan,
-                 layar=jendela, maks_tunggu: float = MAKS_TUNGGU):
+                 layar=jendela, maks_tunggu: float = MAKS_TUNGGU, marketplace: str = ""):
         self._browser, self._nama, self._hook = browser, nama_toko, hook
+        # nama toko bisa sama di dua marketplace yang berjalan bersamaan; catatan captcha tetap per nama toko
+        self._sebutan = f"{nama_toko} ({marketplace})" if marketplace else nama_toko
         self._cek, self._interval, self._beri_tahu = cek, interval, beri_tahu
         self._layar, self._maks_tunggu = layar, maks_tunggu
         self._stop = threading.Event()
@@ -119,12 +121,12 @@ class Pemantau:
         self._sejak = captcha_log.catat_muncul(self._nama)
         self._fokus_user = self._layar.jendela_aktif()
         self._layar.tampilkan(self._browser, tab)
-        print(f"\n[!] CAPTCHA terdeteksi di toko {self._nama}. Selesaikan di jendela Chrome.")
+        print(f"\n[!] CAPTCHA terdeteksi di toko {self._sebutan}. Selesaikan di jendela Chrome.")
         if self._hook:
             self._hook({"t": "captcha", "ada": True})
         self._beri_tahu(
             "Captcha terdeteksi",
-            f"Toko {self._nama}: proses ditahan. Selesaikan captcha di jendela Chrome yang muncul; "
+            f"Toko {self._sebutan}: proses ditahan. Selesaikan captcha di jendela Chrome yang muncul; "
             "setelah beres jendela disembunyikan lagi dan proses dilanjutkan.")
 
     def _hilang(self) -> None:

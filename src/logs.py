@@ -22,24 +22,49 @@ LOG_DIR = ROOT / "data" / "log"
 HARI_SIMPAN = 14
 log = logging.getLogger("fu")
 _aktif = False
+AWALAN_THREAD_JALUR = "jalur-"  # thread kerja per marketplace (lihat service.RunManager)
+_kunci_tulis = threading.Lock()  # stdout & stderr menulis ke berkas yang sama
+
+
+def _label_jalur() -> str:
+    nama = threading.current_thread().name
+    return nama[len(AWALAN_THREAD_JALUR):] if nama.startswith(AWALAN_THREAD_JALUR) else ""
+
+
+def _berawalan(label: str, baris: str) -> str:
+    """Baris kosong dan baris yang sudah menyebut marketplacenya (mis. "[shopee] ...") dibiarkan."""
+    awalan = f"[{label}]"
+    return baris if not baris.strip() or baris.startswith(awalan) else f"{awalan} {baris}"
 
 
 class _Tee:
-    """Salin tulisan konsol ke berkas, tiap baris diberi stempel waktu."""
+    """Salin tulisan konsol ke berkas, tiap baris diberi stempel waktu.
+    Tulisan thread jalur ditahan sampai satu baris utuh lalu diberi awalan [marketplace], supaya
+    baris TikTok dan Shopee yang berjalan bersamaan tidak saling menyela dan bisa dibedakan."""
 
     def __init__(self, asli, berkas, nama: str):
         self._asli, self._berkas, self._nama = asli, berkas, nama
         self._awal_baris = True
-        self._kunci = threading.Lock()
+        self._sisa = threading.local()  # potongan baris yang belum selesai, per thread jalur
 
     def write(self, teks):
+        label = _label_jalur()
+        if not label:
+            self._tulis(teks)
+        else:
+            *baris, self._sisa.teks = (getattr(self._sisa, "teks", "") + teks).split("\n")
+            if baris:
+                self._tulis("".join(_berawalan(label, b) + "\n" for b in baris))
+        return len(teks)
+
+    def _tulis(self, teks):
         try:
             if self._asli:
                 self._asli.write(teks)
         except Exception:
             pass
         try:
-            with self._kunci:
+            with _kunci_tulis:
                 for potong in teks.splitlines(keepends=True):
                     if self._awal_baris and potong.strip():
                         self._berkas.write(f"{time.strftime('%H:%M:%S')} {self._nama} ")
@@ -50,7 +75,6 @@ class _Tee:
                 self._berkas.flush()
         except Exception:
             pass
-        return len(teks)
 
     def flush(self):
         try:

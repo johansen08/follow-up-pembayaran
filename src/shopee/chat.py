@@ -24,7 +24,7 @@ from typing import Callable
 from urllib.parse import parse_qs, urlparse
 
 from .. import logs
-from ..browser import KUNCI_TAB
+from ..browser import kunci_tab
 from ..chat import (BELUM_KETIK, PANJANG_KUNCI, PERLU_KIRIM, SUDAH_ADA, SUDAH_DIHUBUNGI, TAK_LAYAK, TERKIRIM,
                     TIDAK_PASTI, _ringkas_error, _tutup_tab)
 from ..config import PESAN_DEFAULT
@@ -387,7 +387,7 @@ def _buka(browser, hanya_baca: bool):
         sadap = Penyadap(tab)
         tab.get(URL_BELUM_BAYAR)
     except Exception:
-        with KUNCI_TAB:
+        with kunci_tab(browser):
             tab.close()
         raise
     return tab, sadap

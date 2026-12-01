@@ -21,7 +21,7 @@ import time
 from typing import Callable
 
 from . import logs
-from .browser import KUNCI_TAB, buka_tab
+from .browser import buka_tab, kunci_tab
 from .config import BASE_URL, INPUT_SELECTORS
 
 # Hasil kirim_lewat_ui
@@ -223,7 +223,7 @@ def _tutup_tab(tab, sebelum_tutup: Callable[[], object] | None) -> None:
     try:
         if sebelum_tutup:
             sebelum_tutup()
-        with KUNCI_TAB:
+        with kunci_tab(getattr(tab, "browser", None)):
             tab.close()
     except Exception:
         pass

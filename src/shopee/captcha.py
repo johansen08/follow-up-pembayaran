@@ -5,7 +5,7 @@ Belum ada contoh captcha Shopee pada hasil sniff, jadi penandanya konservatif: h
 
 from __future__ import annotations
 
-from ..browser import KUNCI_TAB
+from ..browser import kunci_tab
 
 SELECTOR = ('xpath://div[starts-with(@id,"captcha") or contains(@class,"shopee-captcha")] '
             '| //iframe[contains(@src,"captcha")]')
@@ -23,7 +23,7 @@ def _terlihat_di_tab(tab) -> bool:
 
 def tab_bercaptcha(browser):
     try:
-        with KUNCI_TAB:
+        with kunci_tab(browser):
             tabs = browser.get_tabs()
         return next((t for t in tabs if _terlihat_di_tab(t)), None)
     except Exception:

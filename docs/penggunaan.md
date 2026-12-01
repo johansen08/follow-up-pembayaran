@@ -50,8 +50,29 @@ Klik **✎ Edit template** pada kartu. Panel di kanan berisi editor dan pratinja
 2. Klik **Kirim sekarang**, lalu konfirmasi pada dialog.
 3. Tampilan pindah ke tab **Log pengiriman** (lihat [log_pengiriman.md](log_pengiriman.md)).
 
-Toko diproses satu per satu, dengan jeda acak 8-20 detik setelah tiap pesan terkirim.
-**Hentikan** berhenti setelah pesanan yang sedang diproses selesai.
+Dalam satu marketplace, toko diproses satu per satu, dengan jeda acak 8-20 detik setelah tiap pesan
+terkirim. **Hentikan** berhenti setelah pesanan yang sedang diproses selesai.
+
+## TikTok dan Shopee bersamaan
+
+TikTok dan Shopee bisa berjalan paralel, masing-masing dengan satu browser bot (paling banyak dua).
+
+1. Di tab TikTok, centang toko lalu klik **Kirim sekarang**.
+2. Kembali ke tab **Toko**, pilih **Shopee**, centang toko, lalu klik **Kirim sekarang** lagi.
+   Urutannya boleh dibalik.
+
+- Satu marketplace tidak pernah punya dua browser. Selama TikTok berjalan, tombol kirim dan centang
+  toko TikTok terkunci sampai antrean TikTok selesai; Shopee tetap bisa dimulai.
+- Marketplace yang selesai lebih dulu menutup browsernya, dan yang lain terus bekerja dengan satu
+  browser sampai antreannya habis. Dari situ, marketplace yang sudah selesai boleh dijalankan lagi.
+- Saat keduanya berjalan, ada tombol **Hentikan TikTok** dan **Hentikan Shopee** yang terpisah.
+- Tab **Log pengiriman** menampilkan satu status per marketplace.
+- Captcha hanya menahan marketplace yang terkena. Pop-up menyebut nama toko dan marketplacenya.
+  Bila keduanya terkena, selesaikan keduanya; jendela yang satu terlihat setelah yang lain beres.
+- Di konsol dan `data/log/fu-<tanggal>.log`, baris proses diberi awalan `[tiktok]` atau `[shopee]`.
+- Login toko tetap hanya bisa saat tidak ada proses kirim yang berjalan.
+
+Server yang sudah berjalan harus ditutup lalu dibuka lagi setelah aplikasi diperbarui.
 
 UI tidak punya mode dry-run dan tidak punya batas jumlah pesan per toko. Untuk uji kecil
 gunakan [cli.md](cli.md).

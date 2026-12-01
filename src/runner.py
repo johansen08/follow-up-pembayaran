@@ -15,7 +15,7 @@ from DrissionPage import Chromium
 from . import chat, jendela, logs
 from .browser import opsi_browser
 from .captcha import PESAN_MENYERAH, Pemantau
-from .config import BASE_URL, JEDA_MAX, JEDA_MIN
+from .config import BASE_URL, JEDA_MAX, JEDA_MIN, NAMA_MARKETPLACE
 from .macet import Macet, PenjagaMacet
 from .orders import ambil_pesanan_belum_bayar
 from .send_log import LogKirim
@@ -115,7 +115,9 @@ def _satu_sesi(toko: Toko, kirim: bool, limit: int, pesan: str,
     fokus_user = jendela.jendela_aktif()
     browser = shopee.buka_browser(toko) if shopee else _buka_browser(toko)
     opsi_pemantau = {"cek": captcha_shopee.tab_bercaptcha} if shopee else {}
-    pemantau = Pemantau(browser, toko.nama, hook, **opsi_pemantau).__enter__()  # beri tahu bila captcha menahan proses
+    # beri tahu bila captcha menahan proses
+    pemantau = Pemantau(browser, toko.nama, hook, marketplace=NAMA_MARKETPLACE[toko.platform],
+                        **opsi_pemantau).__enter__()
     penjaga = jendela.PenjagaFokus(browser, lambda: not pemantau.tampil, fokus_user).__enter__()
     anti_macet = PenjagaMacet(browser, toko.nama,
                               ditunda=lambda: pemantau.tampil and not pemantau.menyerah).__enter__()
