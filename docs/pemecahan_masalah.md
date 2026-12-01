@@ -28,6 +28,12 @@ sendiri setelah 10 detik** (atau klik **Tutup**). Pesan yang sama tetap tampil d
 - Berhenti karena tombol **Hentikan** tidak memunculkan pop-up.
 - Kode: `src/notif.py` (pop-up + suara, tkinter + winsound), `src/captcha.py` (pemantau).
 
+## Ganti toko
+
+Sebelum membuka toko berikutnya, bot menunggu pemantau captcha toko sebelumnya selesai dan port Chrome
+dilepas. Karena itu pergantian toko bisa makan beberapa detik, terutama bila Chrome sempat mati sendiri.
+Bila port tetap dipakai lebih dari 20 detik, hal itu dicatat di `data/log/error.log`.
+
 ## Jendela Chrome bot
 
 Selama bot berjalan (kirim maupun dry-run), jendela Chrome ditempatkan **di luar layar** supaya tidak

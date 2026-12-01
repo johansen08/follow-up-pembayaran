@@ -13,7 +13,7 @@ from typing import Callable
 from DrissionPage import Chromium
 
 from . import chat, jendela, logs
-from .browser import opsi_browser
+from .browser import opsi_browser, tunggu_port_bebas
 from .captcha import PESAN_MENYERAH, Pemantau
 from .config import BASE_URL, JEDA_MAX, JEDA_MIN, NAMA_MARKETPLACE
 from .macet import Macet, PenjagaMacet
@@ -170,6 +170,7 @@ def _satu_sesi(toko: Toko, kirim: bool, limit: int, pesan: str,
             logs.galat(f"menutup Chrome {toko.nama}", e)
         finally:
             anti_macet.__exit__(None, None, None)
+            tunggu_port_bebas(getattr(browser, "address", ""))  # toko berikutnya memakai port yang sama
 
 
 _KEPUTUSAN = {
