@@ -29,6 +29,7 @@ INTERVAL = 5.0  # detik antar pemeriksaan
 # berpindah, CDP bentrok) juga terbaca "tidak terlihat" dan tidak boleh menyembunyikan jendela.
 HILANG_BERUNTUN = 2
 MAKS_TUNGGU = 10 * 60  # detik run menunggu user menyelesaikan captcha
+BATAS_KELUAR = 30.0    # detik menunggu pemeriksaan terakhir selesai sebelum Chrome ditutup
 PESAN_MENYERAH = f"Captcha belum diselesaikan dalam {MAKS_TUNGGU // 60} menit, jalankan ulang"
 
 # timeout=0: pertanyaannya "terlihat SEKARANG?". Tanpa ini DrissionPage menunggu 10 dtk per locator
@@ -68,12 +69,14 @@ class Pemantau:
     def __init__(self, browser, nama_toko: str, hook: Callable[[dict], None] | None = None,
                  cek: Callable[[object], object] = tab_bercaptcha, interval: float = INTERVAL,
                  beri_tahu: Callable[[str, str], None] = notif.peringatan,
-                 layar=jendela, maks_tunggu: float = MAKS_TUNGGU, marketplace: str = ""):
+                 layar=jendela, maks_tunggu: float = MAKS_TUNGGU, marketplace: str = "",
+                 batas_keluar: float = BATAS_KELUAR):
         self._browser, self._nama, self._hook = browser, nama_toko, hook
         # nama toko bisa sama di dua marketplace yang berjalan bersamaan; catatan captcha tetap per nama toko
         self._sebutan = f"{nama_toko} ({marketplace})" if marketplace else nama_toko
         self._cek, self._interval, self._beri_tahu = cek, interval, beri_tahu
         self._layar, self._maks_tunggu = layar, maks_tunggu
+        self._batas_keluar = batas_keluar
         self._stop = threading.Event()
         self._kunci = threading.RLock()  # diperiksa dari thread pemantau dan dari thread run
         self._thread: threading.Thread | None = None
@@ -90,7 +93,16 @@ class Pemantau:
         return self
 
     def __exit__(self, *exc) -> None:
+        """Menunggu pemeriksaan yang masih berjalan. get_tabs() bertanya ke alamat debug Chrome; bila baru
+        dijawab setelah Chrome toko berikutnya hidup di port yang sama, DrissionPage mengikat tab Chrome
+        baru itu ke objek browser lama, dan toko berikutnya gagal ("Handshake status 404")."""
         self._stop.set()
+        if not self._thread:
+            return
+        self._thread.join(self._batas_keluar)
+        if self._thread.is_alive():
+            logs.log.warning("pemantau captcha toko %s belum selesai setelah %.0f detik", self._nama,
+                             self._batas_keluar)
 
     def _loop(self) -> None:
         while not self._stop.wait(self._interval):

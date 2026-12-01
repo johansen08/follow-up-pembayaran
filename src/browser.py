@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import os
+import socket
 import threading
+import time
 from pathlib import Path
 
 from DrissionPage import ChromiumOptions
 
+from . import logs
 from .config import LOCAL_PORT
 from .jendela import ARGUMEN_TETAP_AKTIF
 
@@ -51,6 +54,31 @@ def buka_tab(browser, url: str):
             pass
         raise
     return tab
+
+
+BATAS_PORT_BEBAS = 20.0  # detik menunggu Chrome yang ditutup melepas port debug-nya
+
+
+def _port_terpakai(port: int) -> bool:
+    with socket.socket() as s:
+        s.settimeout(0.5)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def tunggu_port_bebas(alamat, batas: float = BATAS_PORT_BEBAS) -> bool:
+    """Dipanggil setelah Chrome bot ditutup: proses Chrome bisa masih memegang port sesaat, padahal toko
+    berikutnya memakai port yang sama. `alamat` = "host:port". False bila sampai `batas` masih dipakai
+    (hanya dicatat; yang memutuskan tetap pembukaan Chrome berikutnya)."""
+    host, _, port = str(alamat or "").rpartition(":")
+    if not host or not port.isdigit():
+        return True
+    akhir = time.monotonic() + batas
+    while _port_terpakai(int(port)):
+        if time.monotonic() >= akhir:
+            logs.log.warning("port Chrome bot %s masih dipakai %.0f detik setelah ditutup", port, batas)
+            return False
+        time.sleep(0.25)
+    return True
 
 
 def lokasi_chrome() -> str | None:
