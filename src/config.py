@@ -17,6 +17,9 @@ LOCAL_PORT = 19223
 STATUS_BELUM_BAYAR = 100
 PAGE_SIZE = 50
 
+# Marketplace yang didukung. UI web menjalankan paling banyak satu Chrome bot per marketplace.
+NAMA_MARKETPLACE = {"tiktok": "TikTok", "shopee": "Shopee"}
+
 # Jeda acak antar pesan (detik) agar tidak terlihat seperti bot.
 JEDA_MIN, JEDA_MAX = 8, 20
 

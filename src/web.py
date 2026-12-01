@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
 from . import logs, settings
-from .config import ROOT, WEB_HOST, WEB_PORT
+from .config import NAMA_MARKETPLACE, ROOT, WEB_HOST, WEB_PORT
 from .login import LoginManager
 from .service import RunManager, SedangJalan
 from .shopee import toko as toko_shopee
@@ -31,18 +31,18 @@ def render_pesan(toko: Toko, inisial: str) -> str:
     return toko.pesan().replace("{toko}", toko.nama).replace("{inisial}", inisial)
 
 
-def _status_log(status: str, cur: dict | None, slug: str, no: str) -> str | None:
+def _status_log(status: str, aktif: set[tuple[str, str]], slug: str, no: str) -> str | None:
     """Status log berkas -> status UI. None = tidak ditampilkan (mis. sudah_ada_di_chat)."""
     if status == "terkirim":
         return "terkirim"
     if status == "mencoba":  # sedang diproses bila memang itu pesanan yang aktif, selain itu gagal di tengah jalan
-        return "mencoba" if cur and cur["toko"] == slug and cur["no"] == no else "perlu_dicek"
+        return "mencoba" if (slug, no) in aktif else "perlu_dicek"
     if status == "tidak_pasti":
         return "perlu_dicek"
     return None
 
 
-PLATFORM = ("tiktok", "shopee")
+PLATFORM = tuple(NAMA_MARKETPLACE)
 
 
 def toko_gabungan() -> list[Toko]:
@@ -67,13 +67,14 @@ def data_state() -> dict:
 
 def data_log() -> list[dict]:
     snap = MANAGER.snapshot()
-    cur = snap["cur"] if snap else None
+    jalur = snap["jalur"].values() if snap else ()  # bisa dua pesanan aktif: satu per marketplace
+    aktif = {(j["cur"]["toko"], j["cur"]["no"]) for j in jalur if j["cur"]}
     out = []
     for t in toko_gabungan():
         if not t.log_file.exists():
             continue
         for no, e in baca_json(t.log_file, {}).items():
-            st = _status_log(e.get("status", ""), cur, t.slug, no)
+            st = _status_log(e.get("status", ""), aktif, t.slug, no)
             if st:  # nama pembeli sengaja tidak dikirim ke UI
                 out.append({"toko": t.slug, "no": no, "status": st, "waktu": e.get("waktu", "")})
     out.sort(key=lambda x: x["waktu"], reverse=True)
@@ -174,7 +175,10 @@ def api(metode: str, path: str, body: dict) -> tuple[int, dict]:
             raise Galat(409, str(e))
         return 200, {"ok": True}
     if metode == "POST" and path == "/api/run/stop":
-        MANAGER.hentikan()
+        platform = body.get("platform")  # kosong = hentikan semua marketplace
+        if platform is not None and platform not in PLATFORM:
+            raise Galat(400, "Platform tidak dikenal")
+        MANAGER.hentikan(platform)
         return 200, {"ok": True}
     raise Galat(404, "Tidak ditemukan")
 

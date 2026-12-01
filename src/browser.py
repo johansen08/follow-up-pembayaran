@@ -23,19 +23,29 @@ _LOKASI_CHROME = (
 
 # DrissionPage tidak aman bila get_tabs() (thread pemantau captcha) jalan bersamaan dengan new_tab():
 # get_tabs() bisa mengambil alih tab baru lebih dulu, lalu new_tab() menunggunya TANPA batas waktu.
-# Semua pembukaan, penutupan, dan pendaftaran tab wajib memegang kunci ini.
-KUNCI_TAB = threading.RLock()
+# Semua pembukaan, penutupan, dan pendaftaran tab wajib memegang kunci milik browsernya.
+# Satu kunci PER browser: new_tab() yang macet di Chrome TikTok tidak boleh menahan Chrome Shopee
+# yang berjalan bersamaan (kalau tertahan, penjaga macet ikut mematikan Chrome yang sehat).
+_kunci_per_browser: dict[str, threading.RLock] = {}
+_kunci_daftar = threading.Lock()
+
+
+def kunci_tab(browser) -> threading.RLock:
+    """Kunci tab untuk satu browser, dikenali dari alamat debug-nya (host:port)."""
+    alamat = str(getattr(browser, "address", ""))
+    with _kunci_daftar:
+        return _kunci_per_browser.setdefault(alamat, threading.RLock())
 
 
 def buka_tab(browser, url: str):
     """Tab baru yang memuat `url`. Halaman dimuat di luar kunci supaya pemantau captcha tidak tertahan."""
-    with KUNCI_TAB:
+    with kunci_tab(browser):
         tab = browser.new_tab()
     try:
         tab.get(url)
     except Exception:
         try:
-            with KUNCI_TAB:
+            with kunci_tab(browser):
                 tab.close()
         except Exception:
             pass

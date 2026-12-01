@@ -20,6 +20,8 @@ tidak menerima pesan yang sama dua kali.
 4. Klik dua kali `follow_up_pembayaran.bat`. Browser terbuka ke <http://127.0.0.1:8765>.
 5. Klik **＋ Tambah toko**, lalu **Login** pada kartu toko dan login di jendela Chrome yang terbuka.
 6. Centang toko, pilih inisial, periksa template, lalu klik **Kirim sekarang**.
+   TikTok dan Shopee bisa berjalan bersamaan, satu browser per marketplace
+   ([rinciannya](docs/penggunaan.md#tiktok-dan-shopee-bersamaan)).
 
 > **Perhatian:** tombol Kirim mengirim pesan **sungguhan** ke pembeli. Uji dulu satu pesanan
 > lewat baris perintah, lihat [docs/cli.md](docs/cli.md).

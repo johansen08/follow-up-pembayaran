@@ -5,7 +5,8 @@ Tab **Log pengiriman** muncul otomatis saat Anda menekan Kirim, dan menampilkan 
 
 ## Bagian layar
 
-- **Banner**: toko dan nomor pesanan yang sedang diproses, atau ringkasan setelah selesai.
+- **Banner**: toko dan nomor pesanan yang sedang diproses, atau ringkasan setelah selesai. Bila
+  TikTok dan Shopee dijalankan bersamaan, masing-masing punya banner sendiri.
 - **Per toko**: kartu dengan status toko, progres, dan hitungan. Klik kartu untuk memfilter tabel.
 - **Daftar pesanan**: tabel dengan filter toko, filter status, dan pencarian nomor pesanan.
 

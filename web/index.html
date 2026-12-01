@@ -37,6 +37,7 @@ button,input,textarea{font:inherit;color:inherit}button{cursor:pointer}
 .seg button{border:0;background:none;border-radius:8px;padding:6px 16px;font-weight:600;color:var(--mute)}
 .seg button.on{background:var(--brand);color:var(--brand-ink)}
 .seg button small{font-weight:600;opacity:.75;margin-left:5px}
+.seg .live{display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-left:6px;animation:pulse 1.2s infinite}
 .sc .sub{display:block;font-size:12px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pf{font-size:11px;font-weight:700;border:1px solid var(--line);border-radius:6px;padding:0 5px;color:var(--mute);margin-left:6px;vertical-align:middle;flex:none}
 .gnote{grid-column:1/-1;color:var(--mute);font-size:13px;margin:2px}
@@ -163,7 +164,7 @@ th .sort{border:0;background:none;padding:0;font:inherit;text-transform:inherit;
   </div>
 
   <div id="vLog" class="hide">
-    <div class="banner" id="banner"></div>
+    <div id="banner"></div>
     <div class="tools"><h2>Per toko</h2><button class="info" data-tip="Klik kartu toko untuk memfilter daftar pesanan di bawah.">i</button></div>
     <div class="lgrid" id="lgrid"></div>
     <div class="tools"><h2>Daftar pesanan</h2><button class="info" data-tip="Terkirim: pesan berhasil dikirim.&#10;Perlu dicek: pesanan sudah diproses tapi pengiriman gagal atau tidak terverifikasi. Cek chat pesanan itu manual.&#10;&#10;Masuk: waktu pesanan pertama kali dicatat program. Oranye = sudah 2 hari atau lebih, dekati batas pembayaran.&#10;&#10;Pesanan yang sudah pernah dikirim tidak ditampilkan dan tidak dikirim ulang.">i</button><span id="lcount"></span><div class="sp"></div>
@@ -179,7 +180,7 @@ th .sort{border:0;background:none;padding:0;font:inherit;text-transform:inherit;
 
 <div class="runbar"><div>
   <div class="sum"><b id="sm">–</b><small id="ss">–</small></div>
-  <button class="btn" id="stop" style="display:none">■ Hentikan</button><button class="btn primary" id="run">▶ Kirim sekarang</button>
+  <button class="btn" id="stop-tiktok" data-stop="tiktok" style="display:none">■ Hentikan</button><button class="btn" id="stop-shopee" data-stop="shopee" style="display:none">■ Hentikan</button><button class="btn primary" id="run">▶ Kirim sekarang</button>
 </div></div>
 
 <div class="scrim" id="scrim"></div>
@@ -211,6 +212,11 @@ let UI={run:lsGet('run',[]),view:lsGet('view','toko'),pf:lsGet('pf','tiktok')}; 
 let RUN=null,LOG=[];
 let fltStore='',fltStatus='',fltQ='',sortAsc=false;
 const running=()=>!!(RUN&&RUN.active);
+// satu jalur per marketplace; server versi lama tidak mengirim "jalur": seluruh run dianggap satu jalur ''
+const jalurRun=()=>RUN?(RUN.jalur||{'':RUN}):{};
+const urutJalur=()=>{const k=Object.keys(NAMA_PF);return Object.entries(jalurRun()).sort((a,b)=>k.indexOf(a[0])-k.indexOf(b[0]))};   // sama dengan urutan tab
+const jalurAktif=()=>urutJalur().filter(([,j])=>j.active);
+const sibuk=pf=>jalurAktif().some(([k])=>k===''||k===pf);   // marketplace ini sedang punya browser bot
 const byId=id=>S.stores.find(s=>s.id===id);
 const NAMA_PF={tiktok:'TikTok',shopee:'Shopee'};
 const pfOf=s=>s.platform||'tiktok';
@@ -269,7 +275,7 @@ $('strip').onclick=async e=>{
 /* ---------- platform ---------- */
 function renderSeg(){
   $('seg').classList.toggle('hide',!adaShopee());
-  $('seg').innerHTML=Object.keys(NAMA_PF).map(k=>`<button data-pf="${k}" class="${pfAktif()===k?'on':''}" aria-pressed="${pfAktif()===k}">${NAMA_PF[k]}<small>${S.stores.filter(s=>pfOf(s)===k).length}</small></button>`).join('');
+  $('seg').innerHTML=Object.keys(NAMA_PF).map(k=>`<button data-pf="${k}" class="${pfAktif()===k?'on':''}" aria-pressed="${pfAktif()===k}">${NAMA_PF[k]}<small>${S.stores.filter(s=>pfOf(s)===k).length}</small>${jalurRun()[k]&&jalurRun()[k].active?'<span class="live" title="Sedang berjalan"></span>':''}</button>`).join('');
 }
 $('seg').onclick=e=>{const b=e.target.closest('[data-pf]');if(!b)return;UI.pf=b.dataset.pf;saveUI();renderSeg();renderGrid();renderRun()};
 
@@ -291,7 +297,7 @@ function renderGrid(){
 $('grid').onclick=async e=>{
   const c=e.target.closest('[data-run]');
   if(c){
-    if(running()){c.checked=!c.checked;return toast('Tunggu proses selesai')}
+    if(sibuk(pfAktif())){c.checked=!c.checked;return toast('Tunggu proses selesai')}
     const id=c.dataset.run;UI.run=c.checked?[...UI.run,id]:UI.run.filter(x=>x!==id);saveUI();renderGrid();renderRun();return;
   }
   const lg=e.target.closest('[data-login]');if(lg)return openLogin(lg.dataset.login);
@@ -302,8 +308,8 @@ $('grid').onclick=async e=>{
   }
 };
 const pilihanLain=()=>UI.run.filter(id=>{const s=byId(id);return s&&pfOf(s)!==pfAktif()});
-$('all').onclick=()=>{if(running())return;UI.run=[...pilihanLain(),...tokoPf().filter(s=>s.siap).map(s=>s.id)];saveUI();renderGrid();renderRun()};
-$('none').onclick=()=>{if(running())return;UI.run=pilihanLain();saveUI();renderGrid();renderRun()};
+$('all').onclick=()=>{if(sibuk(pfAktif()))return;UI.run=[...pilihanLain(),...tokoPf().filter(s=>s.siap).map(s=>s.id)];saveUI();renderGrid();renderRun()};
+$('none').onclick=()=>{if(sibuk(pfAktif()))return;UI.run=pilihanLain();saveUI();renderGrid();renderRun()};
 
 /* ---------- login toko ---------- */
 let LOGIN=null,loginDlg=false;
@@ -383,52 +389,61 @@ const bd=k=>ST_LABEL[k]?`<span class="bd ${k}">${ST_LABEL[k]}</span>`:'';
 const BATAS_HARI=2;   // pesanan yang sudah tercatat >= segini hari ditandai oranye
 const fmtMasuk=iso=>{const d=new Date(iso);return isNaN(d)?'-':d.toLocaleDateString('id-ID',{day:'numeric',month:'short'})+' · '+d.toTimeString().slice(0,5)};
 const umur=iso=>{const ms=Date.now()-new Date(iso),h=Math.floor(ms/3600000);if(isNaN(ms))return{t:'',old:false};return h<1?{t:'baru saja',old:false}:h<24?{t:h+' jam lalu',old:false}:{t:Math.floor(h/24)+' hari lalu',old:ms>=BATAS_HARI*86400000}};
-const activeSlug=()=>RUN?Object.keys(RUN.per).find(k=>RUN.per[k].status==='jalan'):null;
+const tokoJalur=pf=>Object.entries(RUN.per).filter(([,p])=>!pf||p.platform===pf);   // [slug, status] satu jalur
+const tokoAktif=(pf,j)=>{const slug=(j.cur&&j.cur.toko)||(tokoJalur(pf).find(([,p])=>p.status==='jalan')||[])[0];return slug&&byId(slug)};
 
-$('stop').onclick=async()=>{try{await api('POST','/api/run/stop');$('stop').disabled=true;toast('Berhenti setelah pesanan ini selesai')}catch(e){gagal(e)}};
+document.querySelectorAll('[data-stop]').forEach(b=>b.onclick=async()=>{
+  const pf=b.dataset.stop,lama=!RUN.jalur;
+  try{await api('POST','/api/run/stop',lama?{}:{platform:pf});b.disabled=true;toast('Berhenti setelah pesanan ini selesai')}catch(e){gagal(e)}
+});
 $('run').onclick=async()=>{
-  const l=runList();if(running()||!l.length)return;
+  const l=runList();if(sibuk(pfAktif())||!l.length)return;
   if(!S.aktif)return toast('Pilih inisial dulu');
   const mp=adaShopee()?' '+NAMA_PF[pfAktif()]:'';
-  const ok=await konfirmasi(`Kirim ke ${l.length} toko${mp}?`,`Pesan akan dikirim ke pembeli${mp} yang belum membayar di: ${l.map(s=>s.nama).join(', ')}. Inisial ~-${S.aktif}.`,'Kirim');
+  const lain=jalurAktif().map(([k])=>NAMA_PF[k]).join(' & ');
+  const ok=await konfirmasi(`Kirim ke ${l.length} toko${mp}?`,`Pesan akan dikirim ke pembeli${mp} yang belum membayar di: ${l.map(s=>s.nama).join(', ')}. Inisial ~-${S.aktif}.${lain?` ${lain} yang sedang berjalan tidak terganggu: keduanya berjalan bersamaan di dua browser.`:''}`,'Kirim');
   if(!ok)return;
   try{await api('POST','/api/run',{toko:l.map(s=>s.id)})}catch(e){return gagal(e)}
-  $('stop').disabled=false;await refreshLive();setView('log');
+  await refreshLive();renderSeg();renderGrid();setView('log');
 };
 
 function renderRun(){
-  const r=running(),l=runList();
-  $('stop').style.display=r?'':'none';$('run').style.display=r?'none':'';
-  $('liveDot').classList.toggle('hide',!r);
-  if(r){
-    const c=RUN.cur,slug=(c&&c.toko)||activeSlug(),st=slug&&byId(slug);
-    $('sm').textContent=`Toko ${RUN.idx}/${RUN.n}`+(st?' · '+label(st):'');
-    $('ss').textContent=c?'Mengirim ke pesanan '+c.no:'Menyiapkan…';
+  const jalan=jalurAktif(),l=runList(),kunci=sibuk(pfAktif()),dua=jalan.length>1;
+  for(const pf of Object.keys(NAMA_PF)){
+    const b=$('stop-'+pf),e=jalan.find(([k])=>k===pf||(k===''&&pf==='tiktok'));
+    b.style.display=e?'':'none';b.disabled=!!(e&&e[1].stop);
+    b.textContent=e&&e[0]&&adaShopee()?'■ Hentikan '+NAMA_PF[pf]:'■ Hentikan';
+  }
+  $('run').style.display=kunci?'none':'';$('run').disabled=!l.length;
+  $('liveDot').classList.toggle('hide',!jalan.length);
+  const pilihan=l.length?`${l.length} toko${adaShopee()?' '+NAMA_PF[pfAktif()]:''} dipilih`:'';
+  if(jalan.length){
+    $('sm').textContent=jalan.map(([pf,j])=>{const st=tokoAktif(pf,j);
+      return`${pf&&adaShopee()?NAMA_PF[pf]+' ':''}Toko ${j.idx}/${j.n}`+(st?' · '+st.nama:'')}).join('  |  ');
+    const proses=jalan.map(([pf,j])=>(dua?NAMA_PF[pf]+': ':'')+(j.cur?'Mengirim ke pesanan '+j.cur.no:'Menyiapkan…')).join('  |  ');
+    $('ss').textContent=!kunci&&pilihan?pilihan+', bisa dikirim bersamaan':proses;
     return;
   }
-  $('sm').textContent=l.length?`${l.length} toko${adaShopee()?' '+NAMA_PF[pfAktif()]:''} dipilih`:'Belum ada toko dipilih';
+  $('sm').textContent=pilihan||'Belum ada toko dipilih';
   $('ss').textContent=l.length?'Inisial ~-'+(S.aktif||'?'):'Centang toko di tab Toko';
-  $('run').disabled=!l.length;
 }
 
 /* ---------- log ---------- */
 const counts=sid=>{const c={terkirim:0,perlu_dicek:0};LOG.forEach(l=>{if(l.toko===sid&&c[l.status]!==undefined)c[l.status]++});return c};
-function renderBanner(){
-  const b=$('banner');
-  if(running()){
-    const c=RUN.cur,slug=(c&&c.toko)||activeSlug(),st=slug&&byId(slug);
-    b.className='banner run';
-    b.innerHTML=`<span class="spin"></span><div style="flex:1;min-width:0"><div class="big">${st?esc(label(st)):'Menyiapkan toko…'}</div>
+function bannerJalur(pf,j){
+  const nama=pf&&adaShopee()?NAMA_PF[pf]:'';
+  if(j.active){
+    const c=j.cur,st=tokoAktif(pf,j);
+    return`<div class="banner run"><span class="spin"></span><div style="flex:1;min-width:0"><div class="big">${st?esc(label(st)):'Menyiapkan toko'+(nama?' '+nama:'')+'…'}</div>
       <div class="sub">${c?'Mengetik &amp; mengirim ke pesanan <span class="mono">'+esc(c.no)+'</span>':'Membuka browser &amp; mengambil pesanan belum bayar'}</div></div>
-      <div class="sub">Toko ${RUN.idx}/${RUN.n}</div>`;
-  }else if(RUN){
-    const sum=Object.values(RUN.per),k=sum.reduce((a,x)=>a+x.done,0),bad=sum.some(x=>x.warn);
-    b.className='banner';
-    b.innerHTML=`<div style="flex:1"><div class="big">${RUN.stop?'Dihentikan':bad?'Selesai dengan peringatan':'Selesai'}</div><div class="sub">${k} pesanan diproses di ${sum.length} toko · ${Math.round(((RUN.t1||Date.now()/1000)-RUN.t0))} detik</div></div>${RUN.stop?bd('berhenti'):bad?bd('perlu_dicek'):bd('selesai')}`;
-  }else{
-    b.className='banner';
-    b.innerHTML='<div style="flex:1"><div class="big">Belum ada proses berjalan</div></div>';
+      <div class="sub">${nama?nama+' · ':''}Toko ${j.idx}/${j.n}</div></div>`;
   }
+  const sum=tokoJalur(pf).map(([,p])=>p),k=sum.reduce((a,x)=>a+x.done,0),bad=sum.some(x=>x.warn);
+  return`<div class="banner"><div style="flex:1"><div class="big">${nama?nama+' · ':''}${j.stop?'Dihentikan':bad?'Selesai dengan peringatan':'Selesai'}</div><div class="sub">${k} pesanan diproses di ${sum.length} toko · ${Math.round(((j.t1||Date.now()/1000)-j.t0))} detik</div></div>${j.stop?bd('berhenti'):bad?bd('perlu_dicek'):bd('selesai')}</div>`;
+}
+function renderBanner(){
+  $('banner').innerHTML=urutJalur().map(([pf,j])=>bannerJalur(pf,j)).join('')
+    ||'<div class="banner"><div style="flex:1"><div class="big">Belum ada proses berjalan</div></div></div>';
 }
 function renderCards(){
   const ids=S.stores.filter(s=>(RUN&&RUN.per[s.id])||LOG.some(l=>l.toko===s.id)).map(s=>s.id);
@@ -470,19 +485,24 @@ function setView(v){UI.view=v;saveUI();$('vToko').classList.toggle('hide',v!=='t
   document.querySelectorAll('#tabs [data-v]').forEach(b=>b.classList.toggle('on',b.dataset.v===v));if(v==='log'){refreshLive().catch(()=>{});renderLog()}}
 $('tabs').onclick=e=>{const b=e.target.closest('[data-v]');if(b)setView(b.dataset.v)};
 
-let wasActive=false;
+const kunciAktif=()=>jalurAktif().map(([k])=>k);
+let sebelumAktif=[];
 async function refreshLive(){
   await loadRun();await loadLog();
-  const now=running();
-  if(wasActive&&!now){await loadState().catch(()=>{});renderAll();toast(RUN&&RUN.stop?'Dihentikan':'Proses selesai')}
-  wasActive=now;
+  const kini=kunciAktif(),beres=sebelumAktif.filter(k=>!kini.includes(k));
+  sebelumAktif=kini;
+  if(beres.length){
+    await loadState().catch(()=>{});renderAll();
+    const J=jalurRun(),berhenti=beres.some(k=>J[k]&&J[k].stop);
+    toast(kini.length?`${NAMA_PF[beres[0]]} ${berhenti?'dihentikan':'selesai'}, ${kini.map(k=>NAMA_PF[k]).join(' & ')} masih berjalan`:berhenti?'Dihentikan':'Proses selesai');
+  }
   renderLog();
 }
 setInterval(()=>{if(!document.hidden&&(running()||UI.view==='log'))refreshLive().catch(()=>{})},1500);
 
 function renderAll(){renderSeg();renderStrip();renderGrid();renderRun();renderLog()}
 (async()=>{
-  try{await loadState();await loadRun();await loadLog();await loadLogin();wasActive=running();if(loginAktif())showLoginDlg()}
+  try{await loadState();await loadRun();await loadLog();await loadLogin();sebelumAktif=kunciAktif();if(loginAktif())showLoginDlg()}
   catch(e){toast('Server tidak terhubung. Jalankan lewat follow_up_pembayaran.bat')}
   renderAll();setView(UI.view);
 })();

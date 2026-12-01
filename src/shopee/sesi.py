@@ -15,7 +15,7 @@ from pathlib import Path
 from DrissionPage import Chromium
 
 from .. import jendela
-from ..browser import KUNCI_TAB, opsi_browser
+from ..browser import kunci_tab, opsi_browser
 from .config import BASE_URL, URL_PORTAL_TOKO
 from .toko import TokoShopee
 
@@ -207,14 +207,14 @@ def masuk_toko(tab, toko: TokoShopee, tidur=time.sleep, jam=time.monotonic) -> s
 
 def tab_baru(browser, blokir: list[str] | None = None):
     """Tab kosong yang siap pakai. `blokir` dipasang SEBELUM halaman apa pun dimuat."""
-    with KUNCI_TAB:
+    with kunci_tab(browser):
         tab = browser.new_tab()
     try:
         siapkan_tab(tab)
         if blokir:
             tab.set.blocked_urls(blokir)
     except Exception:
-        with KUNCI_TAB:
+        with kunci_tab(browser):
             tab.close()
         raise  # tanpa pemblokiran, tab tidak boleh dipakai
     return tab
