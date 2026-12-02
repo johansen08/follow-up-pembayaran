@@ -16,7 +16,7 @@ import threading
 import time
 from typing import Callable
 
-from . import captcha_log, jendela, logs, notif
+from . import captcha_log, jendela, logs, metrik, notif
 from .browser import kunci_tab
 
 CAPTCHA_SELECTOR = (
@@ -131,6 +131,7 @@ class Pemantau:
         self._tak_terlihat = 0
         self.jumlah_muncul += 1
         self._sejak = captcha_log.catat_muncul(self._nama)
+        metrik.catat("captcha", toko=self._nama, marketplace=self._sebutan, kejadian="muncul", ke=self.jumlah_muncul)
         self._fokus_user = self._layar.jendela_aktif()
         self._layar.tampilkan(self._browser, tab)
         print(f"\n[!] CAPTCHA terdeteksi di toko {self._sebutan}. Selesaikan di jendela Chrome.")
@@ -143,6 +144,8 @@ class Pemantau:
 
     def _hilang(self) -> None:
         captcha_log.catat_hilang(self._nama, self._sejak)
+        metrik.catat("captcha", toko=self._nama, marketplace=self._sebutan, kejadian="hilang",
+                     durasi=round(time.time() - self._sejak, 1) if self._sejak else None)
         self._layar.sembunyikan(self._browser)
         self._layar.kembalikan_fokus(self._browser, self._fokus_user)
         # baru di sini run boleh lanjut: bila lebih awal, tab bisa ditutup saat jendela sedang dipindahkan

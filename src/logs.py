@@ -27,14 +27,25 @@ _kunci_tulis = threading.Lock()  # stdout & stderr menulis ke berkas yang sama
 
 
 def _label_jalur() -> str:
+    """'jalur-tiktok' -> 'tiktok'. Thread kerja paralel bernama 'jalur-tiktok-1' -> 'tiktok#2', supaya baris
+    dari toko yang berjalan bersamaan di marketplace yang sama tetap bisa dibedakan."""
     nama = threading.current_thread().name
-    return nama[len(AWALAN_THREAD_JALUR):] if nama.startswith(AWALAN_THREAD_JALUR) else ""
+    if not nama.startswith(AWALAN_THREAD_JALUR):
+        return ""
+    bagian = nama[len(AWALAN_THREAD_JALUR):].split("-")
+    if len(bagian) > 1 and bagian[-1].isdigit():
+        return f"{'-'.join(bagian[:-1])}#{int(bagian[-1]) + 1}"
+    return "-".join(bagian)
 
 
 def _berawalan(label: str, baris: str) -> str:
     """Baris kosong dan baris yang sudah menyebut marketplacenya (mis. "[shopee] ...") dibiarkan."""
-    awalan = f"[{label}]"
-    return baris if not baris.strip() or baris.startswith(awalan) else f"{awalan} {baris}"
+    if not baris.strip():
+        return baris
+    mp = label.split("#")[0]
+    if baris.startswith(f"[{mp}]"):  # sudah menyebut marketplace; cukup tambahkan nomor jalurnya bila paralel
+        return baris if label == mp else f"[{label}]{baris[len(mp) + 2:]}"
+    return f"[{label}] {baris}"
 
 
 class _Tee:

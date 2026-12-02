@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable
 from urllib.parse import parse_qs, urlparse
 
-from .. import logs
+from .. import logs, metrik
 from ..browser import kunci_tab
 from ..chat import (BELUM_KETIK, PANJANG_KUNCI, PERLU_KIRIM, SUDAH_ADA, SUDAH_DIHUBUNGI, TAK_LAYAK, TERKIRIM,
                     TIDAK_PASTI, _ringkas_error, _tutup_tab)
@@ -294,29 +294,33 @@ def _pastikan_belum_bayar(tab, sadap: Penyadap) -> None:
 
 def _cari_pesanan(tab, sadap: Penyadap, pesanan: dict) -> str | None:
     """Cari No. Pesanan di tab Belum Bayar. TAK_LAYAK bila server menyatakan sudah tidak ada."""
-    kolom = tab.ele('css:[data-testid="order-list-search-input"] input', timeout=30)
+    with metrik.fase("tunggu_kolom_cari"):  # halaman SPA harus selesai dirender sebelum kolom ada
+        kolom = tab.ele('css:[data-testid="order-list-search-input"] input', timeout=30)
     if not kolom:
         if sesi.di_halaman_login(tab.url):
             raise Ditolak(sesi.PESAN_SESI_HABIS)
         raise Ditolak("kolom pencarian pesanan tidak ditemukan")
-    _pastikan_belum_bayar(tab, sadap)
+    with metrik.fase("pastikan_belum_bayar"):
+        _pastikan_belum_bayar(tab, sadap)
     kolom = tab.ele('css:[data-testid="order-list-search-input"] input', timeout=10)  # bisa dirender ulang
     if not kolom:
         raise Ditolak("kolom pencarian pesanan tidak ditemukan")
     sadap.bersihkan()
-    kolom.input(pesanan["order_id"], clear=True)
-    time.sleep(0.3)
-    tombol = tab.ele('css:[data-testid="order-list-search"]', timeout=5)
-    if not tombol:
-        raise Ditolak("tombol cari pesanan tidak ditemukan")
-    tombol.click(by_js=True)
+    with metrik.fase("ketik_cari"):
+        kolom.input(pesanan["order_id"], clear=True)
+        time.sleep(0.3)
+        tombol = tab.ele('css:[data-testid="order-list-search"]', timeout=5)
+        if not tombol:
+            raise Ditolak("tombol cari pesanan tidak ditemukan")
+        tombol.click(by_js=True)
 
     def hasil_cari(p):
         isi = _permintaan(p)
         return T_CARI in p.url and isinstance(isi, dict) \
             and (isi.get("search_param") or {}).get("keyword") == pesanan["order_id"]
 
-    paket = sadap.tunggu(hasil_cari, 20)
+    with metrik.fase("tunggu_hasil_cari"):
+        paket = sadap.tunggu(hasil_cari, 20)
     # WAJIB: pencarian di tab lain juga menemukan pesanan yang sudah dibayar
     if paket and _permintaan(paket).get("order_list_tab") != TAB_BELUM_BAYAR:
         raise Ditolak("pencarian tidak berjalan di tab Belum Bayar")
@@ -332,18 +336,22 @@ def _cari_pesanan(tab, sadap: Penyadap, pesanan: dict) -> str | None:
 def _periksa(tab, sadap: Penyadap, pesanan: dict, pesan: str):
     """Return (keputusan, kotak input, id percakapan). Keputusan: PERLU_KIRIM / SUDAH_ADA /
     SUDAH_DIHUBUNGI / TAK_LAYAK. Raise Ditolak bila tidak bisa diverifikasi."""
-    if _cari_pesanan(tab, sadap, pesanan):
+    with metrik.fase("cari_pesanan"):
+        tak_layak = _cari_pesanan(tab, sadap, pesanan)
+    if tak_layak:
         print("   - pesanan sudah tidak berstatus Belum Bayar, tidak dikirim")
         return TAK_LAYAK, None, None
-    tombol = _kartu_pesanan(tab, pesanan)
+    with metrik.fase("kartu_pesanan"):
+        tombol = _kartu_pesanan(tab, pesanan)
     if not tombol:
         raise Ditolak("kartu pesanan dengan nomor & pembeli yang cocok tidak ditemukan")
     sadap.bersihkan()
     tombol.click(by_js=True)
 
     pembeli = str(pesanan["id_pembeli"])
-    paket = sadap.tunggu(lambda p: T_REDIRECT in p.url and isinstance(_permintaan(p), dict)
-                         and str(_permintaan(p).get("user_id")) == pembeli, 25)
+    with metrik.fase("buka_minichat"):
+        paket = sadap.tunggu(lambda p: T_REDIRECT in p.url and isinstance(_permintaan(p), dict)
+                             and str(_permintaan(p).get("user_id")) == pembeli, 25)
     if not paket:
         raise Ditolak("minichat tidak merespons klik tombol chat")
     jawab = _jawaban(paket)
@@ -358,7 +366,8 @@ def _periksa(tab, sadap: Penyadap, pesanan: dict, pesan: str):
         return alamat.path.endswith(f"/mini/conversations/{percakapan}/messages") \
             and q.get("shop_id") == [str(pesanan["shop_id"])] and q.get("offset") == ["0"]
 
-    paket = sadap.tunggu(riwayat_ini, 25)
+    with metrik.fase("tunggu_riwayat"):
+        paket = sadap.tunggu(riwayat_ini, 25)
     if not paket:
         raise Ditolak("riwayat chat tidak termuat")
     riwayat = _jawaban(paket)
@@ -366,10 +375,13 @@ def _periksa(tab, sadap: Penyadap, pesanan: dict, pesan: str):
     if alasan:
         raise Ditolak(alasan)
 
-    box = _cari_input(tab)
+    with metrik.fase("cari_input"):
+        box = _cari_input(tab)
     if not box:
         raise Ditolak("kotak input chat tidak ditemukan")
-    if not _tunggu_header(box, pesanan["pembeli"]):
+    with metrik.fase("tunggu_header"):
+        header_cocok = _tunggu_header(box, pesanan["pembeli"])
+    if not header_cocok:
         raise Ditolak("nama di header minichat bukan pembeli pesanan ini")
 
     sekarang = time.time()
@@ -382,10 +394,12 @@ def _periksa(tab, sadap: Penyadap, pesanan: dict, pesan: str):
 
 
 def _buka(browser, hanya_baca: bool):
-    tab = sesi.tab_baru(browser, BLOKIR_KIRIM if hanya_baca else None)
+    with metrik.fase("tab_baru"):
+        tab = sesi.tab_baru(browser, BLOKIR_KIRIM if hanya_baca else None)
     try:
-        sadap = Penyadap(tab)
-        tab.get(URL_BELUM_BAYAR)
+        with metrik.fase("muat_daftar_pesanan"):
+            sadap = Penyadap(tab)
+            tab.get(URL_BELUM_BAYAR)
     except Exception:
         with kunci_tab(browser):
             tab.close()
@@ -403,8 +417,10 @@ def periksa_lewat_ui(browser, pesanan: dict, pesan: str, percobaan: int = 2,
             return _periksa(tab, sadap, pesanan, pesan.strip())[0]
         except Ditolak as e:
             print(f"   ! {e}")
+            metrik.tandai(alasan_gagal=str(e), percobaan=ke)
             return BELUM_KETIK
         except Exception as e:
+            metrik.tandai(error=_ringkas_error(e), percobaan=ke)
             print(f"   ! error browser saat cek chat ({_ringkas_error(e)}), percobaan {ke}/{percobaan}")
             logs.galat(f"cek chat Shopee {pesanan['order_id']} percobaan {ke}/{percobaan}", e)
         finally:
@@ -422,6 +438,7 @@ def kirim_lewat_ui(browser, pesanan: dict, pesan: str, sebelum_ketik: Callable[[
     hasil = _coba_kirim(browser, pesanan, pesan, sebelum_ketik, dicatat, ditekan, percobaan, sebelum_tutup)
     if hasil == TIDAK_PASTI and ditekan:
         print("   - memastikan lewat riwayat chat (hanya membaca)")
+        metrik.tandai(konfirmasi_riwayat=True)
         time.sleep(3)
         if periksa_lewat_ui(browser, pesanan, pesan, percobaan=1, sebelum_tutup=sebelum_tutup) == SUDAH_ADA:
             return TERKIRIM
@@ -441,8 +458,10 @@ def _coba_kirim(browser, pesanan: dict, pesan: str, sebelum_ketik: Callable[[], 
             return _kirim(tab, sadap, pesanan, pesan.strip(), tandai, ditekan)
         except Ditolak as e:
             print(f"   ! {e}, tidak dikirim")
+            metrik.tandai(alasan_gagal=str(e), percobaan=ke)
             return TIDAK_PASTI if dicatat else BELUM_KETIK
         except Exception as e:
+            metrik.tandai(error=_ringkas_error(e), percobaan=ke, sudah_mengetik=bool(dicatat))
             print(f"   ! error browser saat kirim ({_ringkas_error(e)})")
             logs.galat(f"kirim Shopee {pesanan['order_id']} percobaan {ke}/{percobaan} "
                        f"(sudah mengetik: {bool(dicatat)})", e)
@@ -490,7 +509,9 @@ def _kirim(tab, sadap: Penyadap, pesanan: dict, pesan: str, sebelum_ketik: Calla
         tab.set.activate()  # tab di latar bisa belum punya layout
     except Exception:
         pass
-    if not _siap_diketik(box):
+    with metrik.fase("siap_diketik"):
+        siap = _siap_diketik(box)
+    if not siap:
         print("   ! kotak input chat tidak bisa diklik, tidak dikirim (aman dicoba lagi)")
         return BELUM_KETIK
     if _header(box) != pesanan["pembeli"]:
@@ -499,15 +520,20 @@ def _kirim(tab, sadap: Penyadap, pesanan: dict, pesan: str, sebelum_ketik: Calla
 
     sadap.bersihkan()
     sebelum_ketik()  # titik tanpa jalan kembali: mulai dari sini pesanan dianggap sudah dicoba
-    box.input(pesan, clear=True)
-    time.sleep(0.5)
-    if _normal(box.value) != _normal(pesan) or _header(box) != pesanan["pembeli"] or not _berfokus(box):
+    with metrik.fase("ketik"):
+        box.input(pesan, clear=True)
+        time.sleep(0.5)
+        sesuai = _normal(box.value) == _normal(pesan) and _header(box) == pesanan["pembeli"] and _berfokus(box)
+        if sesuai:
+            ditekan.append(1)
+            tab.actions.key_down("ENTER").key_up("ENTER")
+    if not sesuai:
         _kosongkan(box)
         print("   ! isi kotak ketik / fokus / percakapan tidak sesuai, Enter TIDAK ditekan")
+        metrik.tandai(alasan_gagal="isi kotak/fokus/percakapan tidak sesuai sebelum Enter")
         return TIDAK_PASTI
-    ditekan.append(1)
-    tab.actions.key_down("ENTER").key_up("ENTER")
-    return verifikasi_kirim(sadap, pesanan, percakapan, pesan, bisa_dipastikan=ditekan)
+    with metrik.fase("verifikasi_kirim"):
+        return verifikasi_kirim(sadap, pesanan, percakapan, pesan, bisa_dipastikan=ditekan)
 
 
 def verifikasi_kirim(sadap: Penyadap, pesanan: dict, percakapan: str, pesan: str, batas: float = 30.0,

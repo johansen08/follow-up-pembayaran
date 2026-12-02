@@ -20,7 +20,7 @@ import re
 import time
 from typing import Callable
 
-from . import logs
+from . import logs, metrik
 from .browser import buka_tab, kunci_tab
 from .config import BASE_URL, INPUT_SELECTORS
 
@@ -168,18 +168,26 @@ def _periksa(tab, pesanan: dict, pesan: str):
     """Return (kotak input, pesan sudah ada di percakapan). Kotak None bila input tidak ditemukan atau
     percakapan/riwayat tidak terverifikasi (dalam semua kasus itu JANGAN mengirim)."""
     oid = pesanan["order_id"]
-    box = _cari_input(tab)
+    with metrik.fase("cari_input"):
+        box = _cari_input(tab)
     if not box:
         print("   ! kotak input chat tidak ditemukan")
+        metrik.tandai(alasan_gagal="kotak input tidak ditemukan")
         return None, False
-    alasan = halaman_siap(tab, pesanan)
+    with metrik.fase("verifikasi_halaman"):
+        alasan = halaman_siap(tab, pesanan)
     if alasan:
         print(f"   ! {alasan}, tidak dikirim")
+        metrik.tandai(alasan_gagal=alasan)
         return None, False
-    if not riwayat_termuat(tab):
+    with metrik.fase("riwayat_termuat"):
+        termuat = riwayat_termuat(tab)
+    if not termuat:
         print("   ! riwayat chat belum selesai termuat, tidak dikirim demi mencegah pesan ganda")
+        metrik.tandai(alasan_gagal="riwayat belum selesai termuat (teks halaman terus berubah)")
         return None, False
-    state = baca_state(tab, oid)
+    with metrik.fase("baca_state"):
+        state = baca_state(tab, oid)
     alasan = identitas_cocok(state, pesanan)  # halaman bisa berpindah percakapan saat memuat
     if alasan:
         print(f"   ! halaman berubah selama memuat ({alasan}), tidak dikirim")
@@ -188,6 +196,7 @@ def _periksa(tab, pesanan: dict, pesan: str):
         return box, True
     if not state.get("riwayat_lengkap"):
         print("   ! riwayat lama belum termuat penuh, tidak bisa memastikan pesan belum pernah dikirim, tidak dikirim")
+        metrik.tandai(alasan_gagal="riwayat lama belum termuat penuh")
         return None, False
     return box, False
 
@@ -221,10 +230,11 @@ def _tutup_tab(tab, sebelum_tutup: Callable[[], object] | None) -> None:
     """Tutup tab chat. `sebelum_tutup` dipanggil dulu: selama captcha tampil, tab tidak boleh ditutup
     karena user mungkin sedang menyelesaikannya di tab ini."""
     try:
-        if sebelum_tutup:
-            sebelum_tutup()
-        with kunci_tab(getattr(tab, "browser", None)):
-            tab.close()
+        with metrik.fase("tutup_tab"):
+            if sebelum_tutup:
+                sebelum_tutup()
+            with kunci_tab(getattr(tab, "browser", None)):
+                tab.close()
     except Exception:
         pass
 
@@ -238,12 +248,15 @@ def periksa_lewat_ui(browser, pesanan: dict, pesan: str, percobaan: int = 2,
     for ke in range(1, percobaan + 1):
         tab = None
         try:
-            tab = buka_tab(browser, BASE_URL + pesanan["chat_link"])
+            metrik.tandai(percobaan=ke)
+            with metrik.fase("buka_tab"):
+                tab = buka_tab(browser, BASE_URL + pesanan["chat_link"])
             box, ada = _periksa(tab, pesanan, pesan)
             if not box:
                 return BELUM_KETIK
             return SUDAH_ADA if ada else PERLU_KIRIM
         except Exception as e:
+            metrik.tandai(error=_ringkas_error(e))
             print(f"   ! error browser saat cek chat ({_ringkas_error(e)}), percobaan {ke}/{percobaan}")
             logs.galat(f"cek chat {pesanan['order_id']} percobaan {ke}/{percobaan}", e)
         finally:
@@ -265,8 +278,10 @@ def kirim_lewat_ui(browser, pesanan: dict, pesan: str, sebelum_ketik: Callable[[
 
     for ke in range(1, percobaan + 1):
         try:
+            metrik.tandai(percobaan=ke)
             return _kirim_sekali(browser, pesanan, pesan, tandai, sebelum_tutup)
         except Exception as e:
+            metrik.tandai(error=_ringkas_error(e), sudah_mengetik=bool(dicatat))
             print(f"   ! error browser saat kirim ({_ringkas_error(e)})")
             logs.galat(f"kirim {pesanan['order_id']} percobaan {ke}/{percobaan} (sudah mengetik: {bool(dicatat)})", e)
             if dicatat:
@@ -280,14 +295,16 @@ def _kirim_sekali(browser, pesanan: dict, pesan: str, sebelum_ketik: Callable[[]
     """Buka chat pesanan, ketik pesan, Enter, verifikasi. `sebelum_ketik` dipanggil tepat sebelum
     mengetik (untuk mencatat 'mencoba' ke log). `pesanan` = dict dengan order_id, pembeli, chat_link."""
     oid = pesanan["order_id"]
-    tab = buka_tab(browser, BASE_URL + pesanan["chat_link"])
+    with metrik.fase("buka_tab"):
+        tab = buka_tab(browser, BASE_URL + pesanan["chat_link"])
     try:
         box, ada = _periksa(tab, pesanan, pesan)
         if not box:
             return BELUM_KETIK
         if ada:
             return SUDAH_ADA
-        box = _kotak_siap(tab)  # cari ulang: elemen lama bisa sudah diganti saat halaman dirender ulang
+        with metrik.fase("kotak_siap"):
+            box = _kotak_siap(tab)  # cari ulang: elemen lama bisa sudah diganti saat halaman dirender ulang
         if not box:
             print("   ! kotak input chat tidak bisa diklik, tidak dikirim (aman dicoba lagi)")
             return BELUM_KETIK
@@ -296,22 +313,26 @@ def _kirim_sekali(browser, pesanan: dict, pesan: str, sebelum_ketik: Callable[[]
             print(f"   ! halaman berpindah ({alasan}), tidak dikirim")
             return BELUM_KETIK
         sebelum_ketik()  # titik tanpa jalan kembali: mulai dari sini pesanan dianggap sudah dicoba
-        box.input(pesan, clear=True)
-        time.sleep(0.5)
-        tab.actions.key_down("ENTER").key_up("ENTER")
-        for _ in range(10):
-            time.sleep(1)
-            state = baca_state(tab, oid)
-            if identitas_cocok(state, pesanan) is None and pesan_kita_ada(state, pesan) \
-                    and not (box.text or box.value or "").strip():
-                return TERKIRIM
+        with metrik.fase("ketik"):
+            box.input(pesan, clear=True)
+            time.sleep(0.5)
+            tab.actions.key_down("ENTER").key_up("ENTER")
+        with metrik.fase("verifikasi_kirim"):
+            for _ in range(10):
+                time.sleep(1)
+                state = baca_state(tab, oid)
+                if identitas_cocok(state, pesanan) is None and pesan_kita_ada(state, pesan) \
+                        and not (box.text or box.value or "").strip():
+                    return TERKIRIM
         # Cek akhir lebih lama: pesan bisa muncul terlambat atau kotak input belum kosong. Sebelum mengetik
         # pesan kita terbukti belum ada, jadi gelembung kita di percakapan terverifikasi ini berarti terkirim.
-        for _ in range(8):
-            time.sleep(1)
-            state = baca_state(tab, oid)
-            if identitas_cocok(state, pesanan) is None and pesan_kita_ada(state, pesan):
-                return TERKIRIM
+        metrik.tandai(verifikasi_lambat=True)  # lolos hanya lewat cek akhir (atau gagal)
+        with metrik.fase("verifikasi_akhir"):
+            for _ in range(8):
+                time.sleep(1)
+                state = baca_state(tab, oid)
+                if identitas_cocok(state, pesanan) is None and pesan_kita_ada(state, pesan):
+                    return TERKIRIM
         return TIDAK_PASTI
     finally:
         _tutup_tab(tab, sebelum_tutup)

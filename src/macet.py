@@ -15,7 +15,7 @@ import time
 import traceback
 from typing import Callable
 
-from . import logs
+from . import logs, metrik
 
 BATAS_MACET = 5 * 60  # detik tanpa kemajuan; satu pesanan yang paling lambat pun jauh di bawah ini
 INTERVAL = 5.0
@@ -68,6 +68,7 @@ class PenjagaMacet:
         if time.monotonic() - self._terakhir < self._batas:
             return
         self.macet = True
+        metrik.catat("macet", toko=self._nama, batas=self._batas)
         frame = sys._current_frames().get(self._thread_run)
         posisi = "".join(traceback.format_stack(frame)) if frame else "(tidak diketahui)"
         logs.log.error("toko %s: tidak ada kemajuan %.0f detik, Chrome dimatikan. Posisi macet:\n%s",

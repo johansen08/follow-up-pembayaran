@@ -1,9 +1,9 @@
 """Menjalankan FU untuk beberapa toko di thread latar & menyimpan status yang dibaca UI web.
 
-Tiap marketplace punya satu JALUR: antrean toko yang diproses berurutan oleh satu thread dengan satu
-Chrome bot. Jalur TikTok dan Shopee boleh berjalan bersamaan (paling banyak dua browser), sedangkan
-satu marketplace tidak pernah punya dua browser. Jalur yang selesai lebih dulu tidak memengaruhi
-jalur lainnya.
+Tiap marketplace punya satu JALUR: antrean toko. Bawaannya toko diproses berurutan oleh satu thread dengan
+satu Chrome bot. Jalur TikTok dan Shopee boleh berjalan bersamaan, dan bila `performa.paralel(marketplace)`
+> 1 sebuah jalur memproses beberapa toko sekaligus (satu Chrome per toko, lihat src/penjadwal.py). Jalur yang
+selesai lebih dulu tidak memengaruhi jalur lainnya.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import threading
 import time
 from typing import Callable
 
-from . import logs, notif, runner
+from . import logs, metrik, notif, penjadwal, performa, runner
 from .config import NAMA_MARKETPLACE
 from .stores import Toko
 
@@ -75,6 +75,7 @@ class RunManager:
         for t in daftar:
             antrean.setdefault(t.platform, []).append(t)
         pesan = {t.slug: pesan_untuk(t) for t in daftar}  # sebelum status diubah: bila gagal, tak ada sisa
+        metrik.catat("run_mulai", toko=[t.slug for t in daftar], konfig=performa.ringkasan())
         with self._lock:
             lama = self._state["jalur"] if self._state else {}
             sibuk = [NAMA_MARKETPLACE[pf] for pf in antrean if pf in lama and lama[pf]["active"]]
@@ -118,12 +119,12 @@ class RunManager:
                 self._state["jalur"][platform].update(active=False, cur=None, t1=time.time())
 
     def _loop(self, platform: str, daftar: list[Toko], pesan: dict[str, str], stop: threading.Event) -> None:
-        for i, toko in enumerate(daftar, 1):
+        def kerja(toko: Toko) -> None:
             with self._lock:
-                self._state["jalur"][platform]["idx"] = i
+                self._state["jalur"][platform]["idx"] += 1
             if stop.is_set():
                 self._ubah(toko.slug, status="berhenti", msg="Dihentikan pengguna")
-                continue
+                return
             self._ubah(toko.slug, status="jalan")
             try:
                 self._jalankan_toko(toko, True, 0, pesan[toko.slug],
@@ -136,7 +137,12 @@ class RunManager:
                 p = self._state["per"][toko.slug]
                 if p["status"] == "jalan":
                     p["status"] = "selesai"
-                self._state["jalur"][platform]["cur"] = None
+                cur = self._state["jalur"][platform]["cur"]
+                if cur and cur.get("toko") == toko.slug:  # jalur paralel: jangan menghapus pesanan toko lain
+                    self._state["jalur"][platform]["cur"] = None
+
+        penjadwal.jalankan(daftar, kerja, performa.paralel(platform),
+                           nama_thread=logs.AWALAN_THREAD_JALUR + platform)
 
     def _hook(self, slug: str, ev: dict) -> None:
         with self._lock:
@@ -153,11 +159,13 @@ class RunManager:
                 jalur["cur"] = {"toko": slug, "no": ev["no"]}
             elif t == "hasil":
                 p["done"] += 1
-                jalur["cur"] = None
+                if jalur["cur"] and jalur["cur"].get("toko") == slug:
+                    jalur["cur"] = None
                 if ev["status"] == "perlu_dicek":
                     p["warn"] = True
             elif t == "ulang":
-                jalur["cur"] = None
+                if jalur["cur"] and jalur["cur"].get("toko") == slug:
+                    jalur["cur"] = None
                 p["msg"] = "Sempat macet, diulang otomatis dengan Chrome baru"
             elif t == "captcha":
                 p["msg"] = "Captcha terdeteksi: selesaikan di jendela Chrome" if ev["ada"] else ""

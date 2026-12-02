@@ -86,9 +86,24 @@ def lokasi_chrome() -> str | None:
     return next((str(p) for p in _LOKASI_CHROME if p.is_file()), None)
 
 
+# Thread penjadwal (src/penjadwal.py) memegang SLOT tetap; tiap slot punya port debug sendiri supaya beberapa
+# Chrome TikTok bisa hidup bersamaan. Slot 0 = LOCAL_PORT (perilaku lama, satu-satunya yang dipakai login).
+PORT_PER_SLOT = 1
+_slot = threading.local()
+
+
+def pakai_slot(nomor: int) -> None:
+    """Dipanggil di awal thread kerja: Chrome yang dibuka thread ini memakai port slot-nya."""
+    _slot.nomor = max(0, int(nomor))
+
+
+def port_slot() -> int:
+    return LOCAL_PORT + getattr(_slot, "nomor", 0) * PORT_PER_SLOT
+
+
 def opsi_browser(profile_dir: Path) -> ChromiumOptions:
-    """Chrome asli, tampak (tidak headless), skala 0.8, profil khusus toko, port lokal bot."""
-    co = ChromiumOptions().set_local_port(LOCAL_PORT).set_user_data_path(str(profile_dir))
+    """Chrome asli, tampak (tidak headless), skala 0.8, profil khusus toko, port lokal bot (menurut slot thread)."""
+    co = ChromiumOptions().set_local_port(port_slot()).set_user_data_path(str(profile_dir))
     if (chrome := lokasi_chrome()):
         co.set_browser_path(chrome)
     co.headless(False)

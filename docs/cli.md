@@ -10,7 +10,12 @@ python main.py [--platform tiktok|shopee] [--toko NAMA] [--kirim] [--limit N] [-
 | `--toko NAMA` | Nama toko (Shopee: username atau nama), boleh diulang. Bawaan: semua toko siap di platform itu |
 | `--kirim` | Benar-benar mengirim. **Tanpa opsi ini adalah dry-run** |
 | `--limit N` | Maksimal N pesanan per toko (0 = semua) |
-| `--pesan TEKS` | Ganti teks pesan (bawaan: `PESAN_DEFAULT` di `src/config.py`, berakhir `~-f`) |
+| `--pesan TEKS` | Ganti teks pesan (bawaan: `PESAN_DEFAULT` di `src/config.py`, berakhir `~-pg`) |
+| `--paralel N` | Proses N toko bersamaan di platform ini (hanya run ini). Bawaan 1, lihat [optimalisasi.md](optimalisasi.md) |
+| `--jeda MIN MAX` | Jeda acak antar pesan, detik (hanya run ini). Bawaan `8 20` |
+| `--uji-baca` | Benchmark baca-saja: dry-run yang memeriksa **semua** pesanan belum bayar walau sudah di-FU. Ditolak bila digabung `--kirim` |
+| `--laporan-metrik` | Cetak laporan kecepatan & anomali dari `data/log/metrik.jsonl` lalu keluar |
+| `--laporan-captcha` | Cetak ringkasan kemunculan captcha lalu keluar |
 
 ## Dry-run (aman)
 

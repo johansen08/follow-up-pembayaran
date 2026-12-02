@@ -37,6 +37,7 @@ tidak menerima pesan yang sama dua kali.
 | [docs/log_pengiriman.md](docs/log_pengiriman.md) | Membaca tab Log dan arti status |
 | [docs/pencegahan_pesan_ganda.md](docs/pencegahan_pesan_ganda.md) | Lapisan pengaman kirim ganda dan salah kirim |
 | [docs/cli.md](docs/cli.md) | Dry-run dan kirim lewat baris perintah |
+| [docs/optimalisasi.md](docs/optimalisasi.md) | Analisa kecepatan, hasil benchmark, paralel, metrik & rekomendasi |
 | [docs/data_dan_keamanan.md](docs/data_dan_keamanan.md) | Struktur data, berkas rahasia, keamanan lokal |
 | [docs/pemecahan_masalah.md](docs/pemecahan_masalah.md) | Masalah umum dan solusinya |
 

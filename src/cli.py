@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 
-from . import logs
+from . import logs, metrik, penjadwal, performa
 from .config import PESAN_DEFAULT
 from .runner import jalankan_toko
 from .shopee import toko as toko_shopee
@@ -24,7 +24,22 @@ def main() -> None:
     ap.add_argument("--pesan", default=PESAN_DEFAULT, help="ganti teks pesan")
     ap.add_argument("--laporan-captcha", action="store_true",
                     help="tampilkan ringkasan kemunculan captcha (data/log/captcha.jsonl) lalu keluar")
+    ap.add_argument("--laporan-metrik", action="store_true",
+                    help="tampilkan laporan kecepatan & anomali (data/log/metrik.jsonl) lalu keluar")
+    ap.add_argument("--uji-baca", action="store_true",
+                    help="benchmark baca-saja: dry-run yang memeriksa SEMUA pesanan belum bayar walau sudah di-FU "
+                    "(tidak mengetik/mengirim; ditolak bila dipakai bersama --kirim)")
+    ap.add_argument("--paralel", type=int, metavar="N",
+                    help="jumlah toko yang diproses bersamaan di platform ini (hanya untuk run ini; "
+                    "bawaan: data/performa.json atau 1)")
+    ap.add_argument("--jeda", type=float, nargs=2, metavar=("MIN", "MAX"),
+                    help="jeda acak antar pesan dalam detik (hanya untuk run ini; bawaan 8 20)")
     args = ap.parse_args()
+
+    if args.laporan_metrik:
+        from .laporan_metrik import laporan
+        print(laporan())
+        return
 
     if args.laporan_captcha:
         from .captcha_log import laporan
@@ -43,8 +58,16 @@ def main() -> None:
     if not daftar:
         raise SystemExit(kosong)
 
-    for toko in daftar:
+    if args.uji_baca and args.kirim:
+        raise SystemExit("--uji-baca hanya untuk dry-run; jangan digabung dengan --kirim")
+    performa.atur_override(jeda=tuple(args.jeda) if args.jeda else None, paralel=args.paralel)
+    metrik.catat("run_mulai", toko=[t.slug for t in daftar], kirim=args.kirim, konfig=performa.ringkasan())
+
+    def kerja(toko) -> None:
         try:
-            jalankan_toko(toko, args.kirim, args.limit, args.pesan)
+            jalankan_toko(toko, args.kirim, args.limit, args.pesan, **({"abaikan_log": True} if args.uji_baca else {}))
         except Exception as e:  # satu toko gagal tidak menghentikan toko lain
             logs.galat(f"toko {toko.nama}", e)
+
+    penjadwal.jalankan(daftar, kerja, performa.paralel(args.platform),
+                       nama_thread=logs.AWALAN_THREAD_JALUR + args.platform)
