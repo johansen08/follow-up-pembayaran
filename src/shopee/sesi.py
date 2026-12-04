@@ -42,10 +42,19 @@ def profil_terkunci(profile_dir: Path) -> bool:
         return True
 
 
-def pastikan_bebas(toko: TokoShopee) -> None:
-    if port_terpakai(toko.port) or profil_terkunci(toko.profile_dir):
-        raise RuntimeError(f"Chrome akun Shopee '{toko.akun}' sedang dipakai program lain (mis. balas ulasan). "
-                           "Tutup program itu dulu.")
+BATAS_TUNGGU_BEBAS = 20.0  # detik
+
+
+def pastikan_bebas(toko: TokoShopee, batas: float = BATAS_TUNGGU_BEBAS, tidur=time.sleep,
+                   jam=time.monotonic) -> None:
+    """Chrome yang baru ditutup (mis. sub toko sebelumnya, satu akun) bisa masih menahan 'lockfile'
+    profil beberapa detik setelah port debug-nya lepas; beri waktu sebelum menyimpulkan dipakai program lain."""
+    akhir = jam() + batas
+    while port_terpakai(toko.port) or profil_terkunci(toko.profile_dir):
+        if jam() >= akhir:
+            raise RuntimeError(f"Chrome akun Shopee '{toko.akun}' sedang dipakai program lain (mis. balas ulasan). "
+                               "Tutup program itu dulu.")
+        tidur(0.5)
 
 
 def siapkan_tab(tab) -> None:
