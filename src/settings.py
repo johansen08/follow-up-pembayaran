@@ -14,7 +14,7 @@ _kunci = threading.Lock()
 
 
 def _bersih(nilai: str) -> str:
-    """'~-f' / '-f' / ' f ' -> 'f'; ValueError bila tidak valid."""
+    """'~-pg' / '-pg' / ' pg ' -> 'pg'; ValueError bila tidak valid."""
     v = re.sub(r"^[~\-\s]+", "", str(nilai)).strip()
     if not _POLA.match(v):
         raise ValueError("Inisial 1-6 huruf/angka")

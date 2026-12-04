@@ -24,7 +24,7 @@ Pertama kali, daftar toko kosong: klik **＋ Tambah toko**, isi nama toko, lalu 
 
 ## Inisial
 
-Inisial dipasang di akhir pesan sebagai `~-f` (untuk inisial `f`).
+Inisial dipasang di akhir pesan sebagai `~-pg` (untuk inisial `pg`).
 
 - Klik chip untuk memilih inisial aktif. Chip ✕ menghapus.
 - Tambah inisial baru (1-6 huruf atau angka) lewat kolom di bawah chip; langsung terpilih.

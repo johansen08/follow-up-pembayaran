@@ -23,16 +23,16 @@ NAMA_MARKETPLACE = {"tiktok": "TikTok", "shopee": "Shopee"}
 # Jeda acak antar pesan (detik) agar tidak terlihat seperti bot.
 JEDA_MIN, JEDA_MAX = 8, 20
 
-# Teks persis seperti yang tertangkap di sniff (akhiran "~-f" = inisial).
+# Teks persis seperti yang tertangkap di sniff (akhiran "~-pg" = inisial).
 PESAN_DEFAULT = (
     "halo, pesanan kamu sudah siap kirim jika kamu Segera lakukan pembayaran! "
     "lakukan pembayaran sebelum jm 12:00 ya spy pesanan kamu bisa di proses hari ini juga :D "
-    "jangan sampai kehabisan stok nya ya!~-f"
+    "jangan sampai kehabisan stok nya ya!~-pg"
 )
 
 # Template pesan default per toko untuk UI web. Variabel: {toko}, {inisial}.
-PESAN_TEMPLATE = PESAN_DEFAULT[: -len("~-f")] + "~-{inisial}"
-INISIAL_DEFAULT = ["f"]
+PESAN_TEMPLATE = PESAN_DEFAULT[: -len("~-pg")] + "~-{inisial}"
+INISIAL_DEFAULT = ["pg"]
 
 # Server web (hanya lokal).
 WEB_HOST = "127.0.0.1"
