@@ -13,6 +13,9 @@ Pencegahan pesan ganda / salah kirim (di atas send_log.json milik runner):
   4. Pemeriksaan (dry-run & rekonsiliasi) memblokir request kirim di level browser.
   5. 'mencoba' dicatat sebelum mengetik; isi kotak ketik harus sama persis sebelum Enter.
   6. "Terkirim" hanya bila respons server atas request kirim memuat pembeli dan teks yang benar.
+
+Opsi "satu tab" (performa.satu_tab_shopee, bawaan mati): tab daftar pesanan dipakai ulang antar pesanan.
+Semua pemeriksaan di atas tetap berlaku. Gagal apa pun SEBELUM mengetik di tab lama diulang di tab baru.
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable
 from urllib.parse import parse_qs, urlparse
 
-from .. import logs, metrik
+from .. import logs, metrik, performa
 from ..browser import kunci_tab
 from ..chat import (BELUM_KETIK, PANJANG_KUNCI, PERLU_KIRIM, SUDAH_ADA, SUDAH_DIHUBUNGI, TAK_LAYAK, TERKIRIM,
                     TIDAK_PASTI, _ringkas_error, _tutup_tab)
@@ -34,6 +37,9 @@ from .config import BATAS_RIWAYAT, BLOKIR_KIRIM, TAB_BELUM_BAYAR, URL_BELUM_BAYA
 WIB = timezone(timedelta(hours=7))
 MARGIN_AWAL_HARI = 2 * 3600
 JENDELA_BARU_DIKIRIM = 24 * 3600
+
+MAKS_PAKAI_TAB = 30  # tab lama diganti setelah sekian pesanan supaya halaman tidak membengkak
+_HASIL_BERSIH = (PERLU_KIRIM, SUDAH_ADA, SUDAH_DIHUBUNGI, TAK_LAYAK, TERKIRIM)  # keadaan tab diketahui
 
 T_CARI = "api/v3/order/search_order_list_index"
 T_REDIRECT = "mini/conversation/redirection"
@@ -292,16 +298,19 @@ def _pastikan_belum_bayar(tab, sadap: Penyadap) -> None:
     raise Ditolak("halaman pesanan tidak terbuka di tab Belum Bayar")
 
 
-def _cari_pesanan(tab, sadap: Penyadap, pesanan: dict) -> str | None:
-    """Cari No. Pesanan di tab Belum Bayar. TAK_LAYAK bila server menyatakan sudah tidak ada."""
+def _cari_pesanan(tab, sadap: Penyadap, pesanan: dict, sudah_dimuat: bool = False) -> str | None:
+    """Cari No. Pesanan di tab Belum Bayar. TAK_LAYAK bila server menyatakan sudah tidak ada.
+    `sudah_dimuat` = tab dipakai ulang: tidak ada muatan awal yang ditunggu; request pencariannya
+    sendiri tetap wajib berasal dari tab Belum Bayar."""
     with metrik.fase("tunggu_kolom_cari"):  # halaman SPA harus selesai dirender sebelum kolom ada
         kolom = tab.ele('css:[data-testid="order-list-search-input"] input', timeout=30)
     if not kolom:
         if sesi.di_halaman_login(tab.url):
             raise Ditolak(sesi.PESAN_SESI_HABIS)
         raise Ditolak("kolom pencarian pesanan tidak ditemukan")
-    with metrik.fase("pastikan_belum_bayar"):
-        _pastikan_belum_bayar(tab, sadap)
+    if not sudah_dimuat:
+        with metrik.fase("pastikan_belum_bayar"):
+            _pastikan_belum_bayar(tab, sadap)
     kolom = tab.ele('css:[data-testid="order-list-search-input"] input', timeout=10)  # bisa dirender ulang
     if not kolom:
         raise Ditolak("kolom pencarian pesanan tidak ditemukan")
@@ -333,11 +342,11 @@ def _cari_pesanan(tab, sadap: Penyadap, pesanan: dict) -> str | None:
     return None
 
 
-def _periksa(tab, sadap: Penyadap, pesanan: dict, pesan: str):
+def _periksa(tab, sadap: Penyadap, pesanan: dict, pesan: str, sudah_dimuat: bool = False):
     """Return (keputusan, kotak input, id percakapan). Keputusan: PERLU_KIRIM / SUDAH_ADA /
     SUDAH_DIHUBUNGI / TAK_LAYAK. Raise Ditolak bila tidak bisa diverifikasi."""
     with metrik.fase("cari_pesanan"):
-        tak_layak = _cari_pesanan(tab, sadap, pesanan)
+        tak_layak = _cari_pesanan(tab, sadap, pesanan, sudah_dimuat)
     if tak_layak:
         print("   - pesanan sudah tidak berstatus Belum Bayar, tidak dikirim")
         return TAK_LAYAK, None, None
@@ -407,25 +416,110 @@ def _buka(browser, hanya_baca: bool):
     return tab, sadap
 
 
+class TabKerja:
+    """Satu tab daftar pesanan beserta penyadapnya."""
+
+    def __init__(self, tab, sadap: Penyadap, hanya_baca: bool):
+        self.tab, self.sadap, self.hanya_baca = tab, sadap, hanya_baca
+        self.dipakai, self.pembeli = 0, None
+
+    def cocok(self, pesanan: dict, hanya_baca: bool) -> bool:
+        # Mode harus sama: tab baca (kirim diblokir) tidak boleh tertukar dengan tab kirim.
+        # Pembeli yang sama berturut-turut: minichat-nya sudah terbuka dan tidak memuat ulang riwayat.
+        return self.hanya_baca == hanya_baca and self.dipakai < MAKS_PAKAI_TAB \
+            and self.pembeli != pesanan["id_pembeli"]
+
+
+_ram_ditunda = False
+
+
+def ram_cukup() -> bool:
+    """Pengaman opsi satu tab: RAM bebas harus cukup. Tidak terbaca dianggap tidak cukup."""
+    global _ram_ditunda
+    minimal = performa.satu_tab_ram_min_mb()
+    if minimal <= 0:
+        return True
+    ada = performa.ram_tersedia_mb()
+    cukup = ada is not None and ada >= minimal
+    if not cukup:
+        metrik.tandai(satu_tab_ditunda_ram=ada)
+    if not cukup and not _ram_ditunda:  # hanya saat keadaan berubah, supaya log tidak penuh
+        _ram_ditunda = True
+        print(f"   - satu tab ditunda: RAM bebas {ada} MB < {minimal:g} MB, pakai tab baru")
+    elif cukup and _ram_ditunda:
+        _ram_ditunda = False
+        print(f"   - satu tab dipakai lagi: RAM bebas {ada} MB")
+    return cukup
+
+
+def lupakan_tab(browser) -> None:
+    """Dipanggil sebelum Chrome ditutup: tab simpanan tidak boleh terbawa ke sesi berikutnya."""
+    browser._tab_daftar = None
+
+
+def _ambil_tab(browser, pesanan: dict, hanya_baca: bool, satu_tab: bool) -> TabKerja:
+    simpanan = getattr(browser, "_tab_daftar", None)
+    if simpanan:
+        browser._tab_daftar = None  # dikembalikan oleh _lepas_tab hanya bila hasilnya bersih
+        if satu_tab and simpanan.cocok(pesanan, hanya_baca):
+            metrik.tandai(tab_dipakai_ulang=True)
+            return simpanan
+        _tutup_tab(simpanan.tab, None)
+    return TabKerja(*_buka(browser, hanya_baca), hanya_baca)
+
+
+def _lepas_tab(browser, kerja: TabKerja, pesanan: dict, simpan: bool,
+               sebelum_tutup: Callable[[], object] | None) -> None:
+    if not simpan:
+        _tutup_tab(kerja.tab, sebelum_tutup)
+        return
+    try:
+        if sebelum_tutup:  # menunggu captcha, sama seperti sebelum menutup tab
+            sebelum_tutup()
+    except Exception:
+        _tutup_tab(kerja.tab, None)
+        return
+    kerja.dipakai += 1
+    kerja.pembeli = pesanan["id_pembeli"]
+    browser._tab_daftar = kerja
+
+
+def _tab_lama_gagal(alasan: str) -> None:
+    print(f"   ! gagal di tab lama ({alasan}), diulang di tab baru")
+    metrik.tandai(gagal_tab_lama=alasan)
+
+
 def periksa_lewat_ui(browser, pesanan: dict, pesan: str, percobaan: int = 2,
-                     sebelum_tutup: Callable[[], object] | None = None) -> str:
+                     sebelum_tutup: Callable[[], object] | None = None, pakai_ulang: bool = True) -> str:
     """Hanya membaca: request kirim diblokir di level browser, tidak mengetik, tidak menulis log."""
-    for ke in range(1, percobaan + 1):
-        tab = None
+    satu_tab = pakai_ulang and performa.satu_tab_shopee() and ram_cukup()
+    ke = 1
+    while ke <= percobaan:
+        kerja, lama, simpan = None, False, False
         try:
-            tab, sadap = _buka(browser, hanya_baca=True)
-            return _periksa(tab, sadap, pesanan, pesan.strip())[0]
+            kerja = _ambil_tab(browser, pesanan, True, satu_tab)
+            lama = kerja.dipakai > 0
+            hasil = _periksa(kerja.tab, kerja.sadap, pesanan, pesan.strip(), sudah_dimuat=lama)[0]
+            simpan = satu_tab and hasil in _HASIL_BERSIH and ram_cukup()  # RAM bisa turun selama pesanan ini
+            return hasil
         except Ditolak as e:
+            if lama:
+                _tab_lama_gagal(str(e))
+                continue
             print(f"   ! {e}")
             metrik.tandai(alasan_gagal=str(e), percobaan=ke)
             return BELUM_KETIK
         except Exception as e:
+            if lama:
+                _tab_lama_gagal(_ringkas_error(e))
+                continue
             metrik.tandai(error=_ringkas_error(e), percobaan=ke)
             print(f"   ! error browser saat cek chat ({_ringkas_error(e)}), percobaan {ke}/{percobaan}")
             logs.galat(f"cek chat Shopee {pesanan['order_id']} percobaan {ke}/{percobaan}", e)
+            ke += 1
         finally:
-            if tab:
-                _tutup_tab(tab, sebelum_tutup)
+            if kerja:
+                _lepas_tab(browser, kerja, pesanan, simpan, sebelum_tutup)
     return BELUM_KETIK
 
 
@@ -440,7 +534,8 @@ def kirim_lewat_ui(browser, pesanan: dict, pesan: str, sebelum_ketik: Callable[[
         print("   - memastikan lewat riwayat chat (hanya membaca)")
         metrik.tandai(konfirmasi_riwayat=True)
         time.sleep(3)
-        if periksa_lewat_ui(browser, pesanan, pesan, percobaan=1, sebelum_tutup=sebelum_tutup) == SUDAH_ADA:
+        if periksa_lewat_ui(browser, pesanan, pesan, percobaan=1, sebelum_tutup=sebelum_tutup,
+                            pakai_ulang=False) == SUDAH_ADA:
             return TERKIRIM
     return hasil
 
@@ -451,16 +546,30 @@ def _coba_kirim(browser, pesanan: dict, pesan: str, sebelum_ketik: Callable[[], 
         sebelum_ketik()
         dicatat.append(1)
 
-    for ke in range(1, percobaan + 1):
-        tab = None
+    satu_tab = performa.satu_tab_shopee() and ram_cukup()
+    ke = 1
+    while ke <= percobaan:
+        kerja, lama, simpan = None, False, False
         try:
-            tab, sadap = _buka(browser, hanya_baca=False)
-            return _kirim(tab, sadap, pesanan, pesan.strip(), tandai, ditekan)
+            kerja = _ambil_tab(browser, pesanan, False, satu_tab)
+            lama = kerja.dipakai > 0
+            hasil = _kirim(kerja.tab, kerja.sadap, pesanan, pesan.strip(), tandai, ditekan, sudah_dimuat=lama)
+            if lama and hasil == BELUM_KETIK and not dicatat:
+                _tab_lama_gagal("kotak chat tidak siap")
+                continue
+            simpan = satu_tab and hasil in _HASIL_BERSIH and ram_cukup()  # RAM bisa turun selama pesanan ini
+            return hasil
         except Ditolak as e:
+            if lama and not dicatat:
+                _tab_lama_gagal(str(e))
+                continue
             print(f"   ! {e}, tidak dikirim")
             metrik.tandai(alasan_gagal=str(e), percobaan=ke)
             return TIDAK_PASTI if dicatat else BELUM_KETIK
         except Exception as e:
+            if lama and not dicatat:
+                _tab_lama_gagal(_ringkas_error(e))
+                continue
             metrik.tandai(error=_ringkas_error(e), percobaan=ke, sudah_mengetik=bool(dicatat))
             print(f"   ! error browser saat kirim ({_ringkas_error(e)})")
             logs.galat(f"kirim Shopee {pesanan['order_id']} percobaan {ke}/{percobaan} "
@@ -468,9 +577,10 @@ def _coba_kirim(browser, pesanan: dict, pesan: str, sebelum_ketik: Callable[[], 
             if dicatat:
                 return TIDAK_PASTI
             print(f"   percobaan {ke}/{percobaan}")
+            ke += 1
         finally:
-            if tab:
-                _tutup_tab(tab, sebelum_tutup)
+            if kerja:
+                _lepas_tab(browser, kerja, pesanan, simpan, sebelum_tutup)
     return BELUM_KETIK
 
 
@@ -501,8 +611,8 @@ def _kosongkan(box) -> None:
 
 
 def _kirim(tab, sadap: Penyadap, pesanan: dict, pesan: str, sebelum_ketik: Callable[[], None],
-           ditekan: list) -> str:
-    keputusan, box, percakapan = _periksa(tab, sadap, pesanan, pesan)
+           ditekan: list, sudah_dimuat: bool = False) -> str:
+    keputusan, box, percakapan = _periksa(tab, sadap, pesanan, pesan, sudah_dimuat)
     if keputusan != PERLU_KIRIM:
         return keputusan
     try:

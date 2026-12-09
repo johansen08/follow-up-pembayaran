@@ -60,6 +60,35 @@ buka Chrome profil akun (di luar layar)
 Run lock, rekonsiliasi `tidak_pasti`, batas 3 gagal beruntun, tombol Hentikan, penjaga macet,
 pemantau captcha, dan pop-up peringatan sama dengan TikTok (`src/runner.py`).
 
+## Opsi satu tab (bawaan mati)
+
+Secara bawaan tiap pesanan membuka tab baru dan memuat ulang halaman Belum Bayar. Dengan opsi ini satu tab
+daftar pesanan dipakai ulang; hanya pesanan pertama yang memuat halaman. Pengiriman tetap lewat UI.
+
+Menyalakan: tambahkan `"satu_tab_shopee": true` di `data/performa.json` (berlaku juga untuk UI web), atau
+untuk satu kali jalan:
+
+```bash
+python main.py --platform shopee --toko USERNAME_TOKO --satu-tab --limit 3
+```
+
+- Semua pemeriksaan di bagian pencegahan pesan ganda tetap berlaku. Request pencarian di tab lama tetap
+  wajib berasal dari tab Belum Bayar.
+- Gagal apa pun **sebelum mengetik** di tab lama: tab ditutup dan pesanan diulang di tab baru.
+  Setelah mengetik tidak pernah diulang.
+- Tab baru juga dipakai bila pembelinya sama dengan pesanan sebelumnya, setelah 30 pesanan, saat berganti
+  antara baca-saja dan kirim, dan untuk memastikan pesan yang responsnya hilang.
+- **Pengaman RAM**: bila RAM bebas di bawah 1700 MB (`"satu_tab_ram_min_mb"` di `data/performa.json`,
+  atau `FU_SATU_TAB_RAM_MIN_MB`; 0 = pengaman mati), pesanan itu memakai tab baru dan tab simpanan ditutup.
+  Dicek di awal dan akhir tiap pesanan; keadaan RAM yang tidak terbaca dianggap kurang. Alasannya: pada
+  komputer dengan RAM bebas rendah, tab yang dipakai ulang tidak lebih cepat dan pengulangan di tab baru
+  bisa sangat lambat (hingga 300 detik). Ambang 1700 MB berasal dari satu rangkaian pengukuran
+  (9 Des 2026), bukan nilai yang sudah teruji luas. Pesan `satu tab ditunda: RAM bebas ...` di log
+  menandakan pengaman bekerja; di mesin dengan RAM bebas hanya 1-2 GB, opsi ini akan sering tertunda.
+- Sudah diuji baca-saja (6 pesanan, 1 toko): sekitar 4-5 detik per pesanan, hasil sama dengan tab baru.
+  **Belum diuji pada pengiriman nyata.** Uji pertama: `--satu-tab --limit 3 --kirim` pada satu toko, lalu
+  cek chat ketiga pembeli secara manual. Mematikan: hapus pengaturannya.
+
 ## Temuan dari data
 
 | Temuan | Dipakai untuk |

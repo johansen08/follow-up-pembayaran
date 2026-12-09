@@ -34,6 +34,9 @@ def main() -> None:
                     "bawaan: data/performa.json atau 1)")
     ap.add_argument("--jeda", type=float, nargs=2, metavar=("MIN", "MAX"),
                     help="jeda acak antar pesan dalam detik (hanya untuk run ini; bawaan 8 20)")
+    ap.add_argument("--satu-tab", action="store_true",
+                    help="Shopee: pakai ulang satu tab daftar pesanan (hanya untuk run ini; bawaan: "
+                    "data/performa.json atau mati)")
     args = ap.parse_args()
 
     if args.laporan_metrik:
@@ -60,7 +63,8 @@ def main() -> None:
 
     if args.uji_baca and args.kirim:
         raise SystemExit("--uji-baca hanya untuk dry-run; jangan digabung dengan --kirim")
-    performa.atur_override(jeda=tuple(args.jeda) if args.jeda else None, paralel=args.paralel)
+    performa.atur_override(jeda=tuple(args.jeda) if args.jeda else None, paralel=args.paralel,
+                          satu_tab=True if args.satu_tab else None)
     metrik.catat("run_mulai", toko=[t.slug for t in daftar], kirim=args.kirim, konfig=performa.ringkasan())
 
     def kerja(toko) -> None:

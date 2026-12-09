@@ -145,6 +145,9 @@ Diurutkan menurut perkiraan manfaat dibanding risikonya. Perkiraan diukur dari t
 | R5 | `riwayat_termuat`: selesai lebih awal (±1,5 dtk) bila penanda "Tidak ada pesan sebelumnya" tampil dan teks stabil 1,5 dtk | ±1,5 dtk/pesanan (≈ 5 %) | Sedang: menyentuh pengaman #4 | Hanya bila tes identitas lulus dan perbandingan baca-saja identik |
 | R6 | Selidiki `ambil daftar pesanan` gagal (`TimeoutError` 30 dtk, `code=10000`) | menghilangkan ±30-90 dtk per kejadian | Rendah | metrik `toko_fase ambil_pesanan` dan `toko.alasan` kini mencatat tiap kejadian |
 
+**R1 sudah diimplementasikan sebagai opsi `satu_tab_shopee`** (bawaan mati, lihat [shopee.md](shopee.md)).
+Uji baca-saja: 17,9 dtk -> 3-5 dtk per pesanan. Uji kirim terkendali belum dilakukan.
+
 R1 dan R2 adalah dua lompatan terbesar berikutnya; keduanya menyentuh jalur kirim sehingga sengaja tidak
 dikerjakan tanpa uji kirim terkendali (butuh pesan nyata ke pembeli, jadi keputusan ada pada pemilik toko).
 

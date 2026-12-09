@@ -1,13 +1,17 @@
 """Pengaturan kinerja (kecepatan) yang bisa diubah TANPA mengubah kode: data/performa.json.
 
-    {"jeda_min": 8, "jeda_max": 20, "paralel": {"tiktok": 1, "shopee": 1}}
+    {"jeda_min": 8, "jeda_max": 20, "paralel": {"tiktok": 1, "shopee": 1}, "satu_tab_shopee": false}
 
 Semua nilai bawaan sama persis dengan perilaku sebelum berkas ini ada (jeda 8-20 dtk, satu toko sekali
 jalan per marketplace), jadi tanpa berkas ini program tidak berubah. Nilai yang tidak valid diabaikan
 (dipakai nilai bawaan) dan dicatat di log, bukan membuat program gagal jalan.
 
 Urutan prioritas: argumen CLI (override_cli) > variabel lingkungan > data/performa.json > bawaan.
-  FU_JEDA_MIN, FU_JEDA_MAX, FU_PARALEL_TIKTOK, FU_PARALEL_SHOPEE
+  FU_JEDA_MIN, FU_JEDA_MAX, FU_PARALEL_TIKTOK, FU_PARALEL_SHOPEE, FU_SATU_TAB_SHOPEE
+
+`satu_tab_shopee` = pakai ulang satu tab daftar pesanan Shopee antar pesanan (bawaan mati).
+`satu_tab_ram_min_mb` = pengaman: bila RAM bebas di bawah angka ini (bawaan 1700 MB), satu tab tidak dipakai
+dan tab simpanan ditutup. 0 = pengaman mati. FU_SATU_TAB_RAM_MIN_MB.
 
 `paralel` = jumlah TOKO yang diproses bersamaan di satu marketplace (satu Chrome per toko). Kecepatan per
 toko tidak berubah (jeda antar pesanan di satu toko sama), jadi laju kirim per akun tetap.
@@ -15,6 +19,7 @@ toko tidak berubah (jeda antar pesanan di satu toko sama), jadi laju kirim per a
 
 from __future__ import annotations
 
+import ctypes
 import os
 
 from . import logs
@@ -33,13 +38,16 @@ _override_cli: dict = {}
 _sudah_catat: set[str] = set()
 
 
-def atur_override(jeda: tuple[float, float] | None = None, paralel: int | None = None) -> None:
+def atur_override(jeda: tuple[float, float] | None = None, paralel: int | None = None,
+                  satu_tab: bool | None = None) -> None:
     """Dipanggil CLI untuk percobaan sekali jalan. Tidak menyentuh berkas."""
     _override_cli.clear()
     if jeda is not None:
         _override_cli["jeda"] = jeda
     if paralel is not None:
         _override_cli["paralel"] = paralel
+    if satu_tab is not None:
+        _override_cli["satu_tab"] = satu_tab
 
 
 def _peringatkan_sekali(kunci: str, pesan: str, *arg) -> None:
@@ -123,7 +131,52 @@ def paralel(marketplace: str) -> int:
     return n
 
 
+def satu_tab_shopee() -> bool:
+    """Hanya true/false (atau 1/0) yang diterima; selain itu tetap mati."""
+    if "satu_tab" in _override_cli:
+        return bool(_override_cli["satu_tab"])
+    mentah = _env("FU_SATU_TAB_SHOPEE")
+    if mentah is None:
+        mentah = _berkas().get("satu_tab_shopee")
+    if mentah is None:
+        return False
+    teks = str(mentah).strip().lower()
+    if teks in ("true", "1"):
+        return True
+    if teks not in ("false", "0"):
+        _peringatkan_sekali("satu-tab", "performa: satu_tab_shopee=%r tidak valid, dianggap false", mentah)
+    return False
+
+
+RAM_MIN_BAWAAN_MB = 1700  # pengukuran 9 Des: semua pesanan lambat terjadi di bawah 1,6 GB, yang lancar di atas 1,75 GB
+
+
+class _StatusMemori(ctypes.Structure):
+    _fields_ = [("panjang", ctypes.c_ulong), ("beban", ctypes.c_ulong), ("total_fisik", ctypes.c_ulonglong),
+                ("bebas_fisik", ctypes.c_ulonglong), ("total_swap", ctypes.c_ulonglong),
+                ("bebas_swap", ctypes.c_ulonglong), ("total_virtual", ctypes.c_ulonglong),
+                ("bebas_virtual", ctypes.c_ulonglong), ("bebas_virtual_ekstra", ctypes.c_ulonglong)]
+
+
+def ram_tersedia_mb() -> int | None:
+    """RAM fisik yang tersedia (MB); None bila tidak terbaca."""
+    try:
+        s = _StatusMemori()
+        s.panjang = ctypes.sizeof(s)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s)):
+            return None
+        return int(s.bebas_fisik // (1024 * 1024))
+    except Exception:
+        return None
+
+
+def satu_tab_ram_min_mb() -> float:
+    v = _nilai("satu_tab_ram_min_mb", "FU_SATU_TAB_RAM_MIN_MB", _berkas())
+    return RAM_MIN_BAWAAN_MB if v is None else v
+
+
 def ringkasan() -> dict:
     """Konfigurasi yang berlaku saat ini; disimpan di tiap catatan metrik agar hasil bisa dikelompokkan."""
     lo, hi = jeda()
-    return {"jeda_min": lo, "jeda_max": hi, "paralel_tiktok": paralel("tiktok"), "paralel_shopee": paralel("shopee")}
+    return {"jeda_min": lo, "jeda_max": hi, "paralel_tiktok": paralel("tiktok"), "paralel_shopee": paralel("shopee"),
+            "satu_tab_shopee": satu_tab_shopee()}

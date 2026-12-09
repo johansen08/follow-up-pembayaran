@@ -30,4 +30,5 @@ def ambil_pesanan(browser, toko: TokoShopee, tunggu_captcha: Callable[[], bool] 
 
 
 def tutup_browser(browser) -> None:
+    chat.lupakan_tab(browser)
     sesi.tutup_chrome(browser)

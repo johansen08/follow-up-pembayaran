@@ -77,7 +77,7 @@ def _konfig_untuk(baris: list[dict]) -> dict[int, str]:
 
 def _label(k: dict) -> str:
     return (f"jeda {k.get('jeda_min'):g}-{k.get('jeda_max'):g}s, paralel tiktok={k.get('paralel_tiktok')} "
-            f"shopee={k.get('paralel_shopee')}")
+            f"shopee={k.get('paralel_shopee')}" + (", satu tab shopee" if k.get("satu_tab_shopee") else ""))
 
 
 def deteksi_anomali(orders: list[dict]) -> list[dict]:
