@@ -155,6 +155,9 @@ yang dipersingkat (1 dtk, bukan 3+2,5 dtk). Tab yang tidak terverifikasi ditutup
     satu tab dipensiunkan dan digantikan butir 7.
 
 ### Pengamatan dan laporan
+**Status 11 Des 2026:** butir 13 dan 14 selesai (`src/laporan_error.py`, tambahan di `src/laporan_metrik.py`,
+bendera `--laporan-error [HARI]`). Peringatan otomatis: macet > 3 per hari, `tidak_pasti` > 1 per 300 pesanan.
+
 13. `--laporan-error`: ringkasan `error.log` per kategori per hari (bagian 4 otomatis), pesanan `ditolak_tetap`,
     daftar `tidak_pasti` yang belum dicek, dan biaya fallback.
 14. Laporan metrik: tambah kolom "biaya gagal" (jam dan persen), median per mode tab, dan peringatan bila

@@ -24,6 +24,9 @@ def main() -> None:
     ap.add_argument("--pesan", default=PESAN_DEFAULT, help="ganti teks pesan")
     ap.add_argument("--laporan-captcha", action="store_true",
                     help="tampilkan ringkasan kemunculan captcha (data/log/captcha.jsonl) lalu keluar")
+    ap.add_argument("--laporan-error", nargs="?", type=int, const=7, metavar="HARI",
+                    help="ringkasan error.log per kategori per hari (bawaan 7 hari terakhir), pesanan yang perlu "
+                    "dicek manual, dan biaya fallback, lalu keluar")
     ap.add_argument("--laporan-metrik", action="store_true",
                     help="tampilkan laporan kecepatan & anomali (data/log/metrik.jsonl) lalu keluar")
     ap.add_argument("--uji-baca", action="store_true",
@@ -41,6 +44,11 @@ def main() -> None:
                     help="muat tab chat pesanan berikutnya lebih dulu di dalam jeda, dipakai sekali "
                     "(hanya untuk run ini; bawaan: data/performa.json atau mati)")
     args = ap.parse_args()
+
+    if args.laporan_error is not None:
+        from .laporan_error import laporan as laporan_error
+        print(laporan_error(max(1, args.laporan_error)))
+        return
 
     if args.laporan_metrik:
         from .laporan_metrik import laporan

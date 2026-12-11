@@ -7,6 +7,8 @@ Isi laporan:
   * perbandingan antar konfigurasi (jeda, paralel): durasi per pesanan, captcha per 100 pesanan
   * pesanan ANOMALI (jauh di atas median) beserta fase terlama dan alasan gagal/error -> bahan penelusuran
   * penyebab gagal paling sering
+  * BIAYA GAGAL (jam dan persen waktu kerja yang terbuang pada pesanan tidak sukses), median per MODE TAB
+    (tab baru / tab lama / tab siap / jatuh ke tab baru), dan PERINGATAN otomatis di bagian atas
   * BASELINE dari log lama (fu-*.log, sebelum metrik ada) agar ada pembanding "sebelum"
 Tidak ada nama pembeli di sini; hanya nomor pesanan.
 """
@@ -23,6 +25,10 @@ from typing import Iterable
 
 from . import metrik
 
+BATAS_MACET_PER_HARI = 3          # peringatan bila macet lebih dari ini dalam sehari
+BATAS_TIDAK_PASTI_PER_300 = 1.0   # peringatan bila tidak_pasti lebih dari ini per 300 pesanan kirim
+HASIL_SUKSES = {"terkirim"}
+HASIL_DILEWATI = {"sudah_ada", "sudah_dihubungi", "tak_layak", "tanpa_link"}
 FAKTOR_ANOMALI = 2.0
 SELISIH_MIN = 15.0
 TOP_ANOMALI = 12
@@ -77,7 +83,9 @@ def _konfig_untuk(baris: list[dict]) -> dict[int, str]:
 
 def _label(k: dict) -> str:
     return (f"jeda {k.get('jeda_min'):g}-{k.get('jeda_max'):g}s, paralel tiktok={k.get('paralel_tiktok')} "
-            f"shopee={k.get('paralel_shopee')}" + (", satu tab shopee" if k.get("satu_tab_shopee") else ""))
+            f"shopee={k.get('paralel_shopee')}" + (", satu tab shopee" if k.get("satu_tab_shopee") else "")
+            + (", tab siap shopee" if k.get("tab_siap_shopee") else "")
+            + (", tab siap tiktok" if k.get("tab_siap_tiktok") else ""))
 
 
 def deteksi_anomali(orders: list[dict]) -> list[dict]:
@@ -180,6 +188,73 @@ def _bagian_gagal(orders: list[dict]) -> list[str]:
     return out
 
 
+def _kirim(orders: list[dict]) -> list[dict]:
+    return [d for d in orders if d.get("mode", "kirim") == "kirim"]
+
+
+def _bagian_biaya_gagal(orders: list[dict], jeda: list[dict]) -> list[str]:
+    """Berapa banyak waktu kerja terbuang pada pesanan yang tidak sukses (mode kirim saja)."""
+    out: list[str] = []
+    for mp in sorted({d.get("marketplace", "?") for d in _kirim(orders)}):
+        o = [d for d in _kirim(orders) if d.get("marketplace", "?") == mp]
+        total = sum(d["durasi"] for d in o)
+        gagal = [d for d in o if d["hasil"] not in HASIL_SUKSES | HASIL_DILEWATI]
+        sukses = [d for d in o if d["hasil"] in HASIL_SUKSES]
+        dilewati = [d for d in o if d["hasil"] in HASIL_DILEWATI]
+        jam = lambda xs: sum(d["durasi"] for d in xs) / 3600
+        j = sum(x["nyata"] for x in jeda if x.get("marketplace") == mp) / 3600
+        out.append(f"{mp.upper()}: kerja {total / 3600:.1f} jam = sukses {jam(sukses):.1f} ({len(sukses)} pesanan), "
+                   f"dilewati {jam(dilewati):.1f} ({len(dilewati)}), GAGAL {jam(gagal):.1f} jam "
+                   f"({len(gagal)} pesanan = {len(gagal) / len(o):.0%} pesanan, "
+                   f"{(sum(d['durasi'] for d in gagal) / total if total else 0):.0%} waktu kerja); jeda {j:.1f} jam")
+        for hasil, n in Counter(d["hasil"] for d in gagal).most_common():
+            xs = [d for d in gagal if d["hasil"] == hasil]
+            out.append(f"    {hasil:<20} {n:>4}x  {jam(xs):.2f} jam  (rata2 {statistics.mean(d['durasi'] for d in xs):.0f}s)")
+    return ["\n## BIAYA GAGAL (mode kirim)"] + out if out else []
+
+
+def _mode_tab(d: dict) -> str:
+    if d.get("gagal_tab_lama"):
+        return "jatuh dari tab lama ke tab baru"
+    if d.get("tab_dipakai_ulang"):
+        return "tab lama (satu tab)"
+    if d.get("tab_siap"):
+        return "tab siap (pra-muat di jeda)"
+    return "tab baru"
+
+
+def _bagian_mode_tab(orders: list[dict]) -> list[str]:
+    grup: dict[tuple, list[float]] = defaultdict(list)
+    for d in _kirim(orders):
+        if d["hasil"] in HASIL_SUKSES | HASIL_DILEWATI:
+            grup[(d.get("marketplace", "?"), _mode_tab(d))].append(d["durasi"])
+    mp_ragam = {mp for mp, label in grup if label != "tab baru"}
+    if not mp_ragam:
+        return []
+    out = ["\n## DURASI PER MODE TAB (mode kirim; hanya pesanan sukses/dilewati)"]
+    for (mp, label), v in sorted(grup.items()):
+        if mp in mp_ragam:
+            out.append(f"  {mp:<7} {label:<34} {statistik(v)}")
+    return out
+
+
+def peringatan(data: list[dict], orders: list[dict]) -> list[str]:
+    """Peringatan otomatis: macet berulang dalam sehari dan terlalu banyak tidak_pasti."""
+    hasil: list[str] = []
+    macet = Counter(str(d.get("waktu", ""))[:10] for d in data if d.get("jenis") == "macet")
+    for hari, n in sorted(macet.items()):
+        if n > BATAS_MACET_PER_HARI:
+            hasil.append(f"macet {n}x pada {hari} (batas {BATAS_MACET_PER_HARI}/hari): cek RAM dan jumlah toko paralel")
+    for mp in sorted({d.get("marketplace", "?") for d in _kirim(orders)}):
+        o = _kirim([d for d in orders if d.get("marketplace", "?") == mp])
+        n = sum(1 for d in o if d["hasil"] == "tidak_pasti")
+        per300 = n * 300 / len(o) if o else 0.0
+        if per300 > BATAS_TIDAK_PASTI_PER_300:
+            hasil.append(f"{mp}: tidak_pasti {n} dari {len(o)} pesanan kirim ({per300:.1f} per 300 pesanan, batas "
+                         f"{BATAS_TIDAK_PASTI_PER_300:g}): cek chat pesanan itu secara manual (--laporan-error)")
+    return hasil
+
+
 def _bagian_toko(baris: list[dict]) -> list[str]:
     fase: dict[tuple, list[float]] = defaultdict(list)
     for d in baris:
@@ -238,8 +313,13 @@ def laporan(baris: Iterable[dict] | None = None, folder_log: Path | None = None)
     orders = [d for d in data if d.get("jenis") == "order" and isinstance(d.get("durasi"), (int, float))]
     jeda = [d for d in data if d.get("jenis") == "jeda"]
     out = ["# LAPORAN KECEPATAN FOLLOW-UP", f"sumber: {metrik.FILE}  ({len(data)} catatan, {len(orders)} pesanan)"]
+    warn = peringatan(data, orders)
+    if warn:
+        out += ["\n## PERINGATAN"] + [f"  ! {w}" for w in warn]
     if orders:
         out += _bagian_marketplace(orders, jeda)
+        out += _bagian_biaya_gagal(orders, jeda)
+        out += _bagian_mode_tab(orders)
         out += _bagian_konfigurasi(data)
         out += _bagian_anomali(orders)
         out += _bagian_gagal(orders)

@@ -14,7 +14,8 @@ python main.py [--platform tiktok|shopee] [--toko NAMA] [--kirim] [--limit N] [-
 | `--paralel N` | Proses N toko bersamaan di platform ini (hanya run ini). Bawaan 1, lihat [optimalisasi.md](optimalisasi.md) |
 | `--jeda MIN MAX` | Jeda acak antar pesan, detik (hanya run ini). Bawaan `8 20` |
 | `--uji-baca` | Benchmark baca-saja: dry-run yang memeriksa **semua** pesanan belum bayar walau sudah di-FU. Ditolak bila digabung `--kirim` |
-| `--laporan-metrik` | Cetak laporan kecepatan & anomali dari `data/log/metrik.jsonl` lalu keluar |
+| `--laporan-metrik` | Cetak laporan kecepatan & anomali dari `data/log/metrik.jsonl` lalu keluar. Memuat PERINGATAN (macet > 3/hari, `tidak_pasti` > 1 per 300 pesanan), BIAYA GAGAL (jam dan persen waktu kerja), dan durasi per mode tab |
+| `--laporan-error [HARI]` | Ringkas `data/log/error.log` per kategori per hari (bawaan 7 hari terakhir), daftar pesanan `tidak_pasti` / `ditolak_tetap` / `mencoba` yang perlu dicek manual (hanya nomor pesanan), dan biaya fallback tab lama lalu keluar |
 | `--laporan-captcha` | Cetak ringkasan kemunculan captcha lalu keluar |
 
 ## Dry-run (aman)
