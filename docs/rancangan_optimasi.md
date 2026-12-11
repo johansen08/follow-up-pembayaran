@@ -100,6 +100,10 @@ kirim ganda**; semua yang menyentuh jalur kirim diuji baca-saja dulu, lalu `--li
    lalu hentikan toko dengan pesan "cek login". Percobaan ulang tetap untuk `TimeoutError`.
 
 ### Fase 2 - percepatan utama
+**Status 11 Des 2026:** butir 7 terpasang sebagai opsi `tab_siap_shopee` (bawaan mati, belum diuji pengiriman
+nyata). Uji baca-saja: pesanan dengan tab siap 3,8-7,1 dtk (sebelumnya 18-27 dtk); menyiapkan tab 15-19 dtk.
+Temuan: `tab.get` hanya ~1,6 dtk; yang lama adalah render halaman (~10-14 dtk), jadi tab siap harus menunggu
+kolom cari dan verifikasi Belum Bayar, bukan hanya membuka halaman. Butir 8 dan 9 (TikTok, `sleep(2)`) belum dikerjakan.
 7. **Tab pra-pemanasan (Shopee)**: selama jeda 8-20 dtk, buka tab baru dan muat halaman Belum Bayar di latar
    belakang; pesanan berikutnya memakai tab itu **sekali** lalu ditutup. Tidak ada keadaan yang terbawa
    (tidak ada mode gagal "tab rusak"), tetapi 14-19 dtk waktu muat tersembunyi di jeda. Dijaga RAM yang sama

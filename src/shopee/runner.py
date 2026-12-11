@@ -8,7 +8,7 @@ from . import chat, orders, sesi
 from .config import URL_BELUM_BAYAR
 from .toko import TokoShopee, periksa_identitas
 
-obrolan = chat
+obrolan = chat  # memuat siapkan_tab: pra-muat tab di dalam jeda (opsi tab_siap_shopee)
 
 
 def buka_browser(toko: TokoShopee):

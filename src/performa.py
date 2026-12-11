@@ -1,15 +1,17 @@
 """Pengaturan kinerja (kecepatan) yang bisa diubah TANPA mengubah kode: data/performa.json.
 
-    {"jeda_min": 8, "jeda_max": 20, "paralel": {"tiktok": 1, "shopee": 1}, "satu_tab_shopee": false}
+    {"jeda_min": 8, "jeda_max": 20, "paralel": {"tiktok": 1, "shopee": 1}, "satu_tab_shopee": false, "tab_siap_shopee": false}
 
 Semua nilai bawaan sama persis dengan perilaku sebelum berkas ini ada (jeda 8-20 dtk, satu toko sekali
 jalan per marketplace), jadi tanpa berkas ini program tidak berubah. Nilai yang tidak valid diabaikan
 (dipakai nilai bawaan) dan dicatat di log, bukan membuat program gagal jalan.
 
 Urutan prioritas: argumen CLI (override_cli) > variabel lingkungan > data/performa.json > bawaan.
-  FU_JEDA_MIN, FU_JEDA_MAX, FU_PARALEL_TIKTOK, FU_PARALEL_SHOPEE, FU_SATU_TAB_SHOPEE
+  FU_JEDA_MIN, FU_JEDA_MAX, FU_PARALEL_TIKTOK, FU_PARALEL_SHOPEE, FU_SATU_TAB_SHOPEE, FU_TAB_SIAP_SHOPEE
 
 `satu_tab_shopee` = pakai ulang satu tab daftar pesanan Shopee antar pesanan (bawaan mati).
+`tab_siap_shopee` = tab pesanan berikutnya dimuat lebih dulu di dalam jeda lalu dipakai SEKALI (bawaan mati).
+Jeda total antar pesanan tidak dikurangi; waktu muat halaman hanya ikut dihitung di dalamnya. Memakai pengaman RAM yang sama.
 `satu_tab_ram_min_mb` = pengaman: bila RAM bebas di bawah angka ini (bawaan 1700 MB), satu tab tidak dipakai
 dan tab simpanan ditutup. 0 = pengaman mati. FU_SATU_TAB_RAM_MIN_MB.
 
@@ -39,7 +41,7 @@ _sudah_catat: set[str] = set()
 
 
 def atur_override(jeda: tuple[float, float] | None = None, paralel: int | None = None,
-                  satu_tab: bool | None = None) -> None:
+                  satu_tab: bool | None = None, tab_siap: bool | None = None) -> None:
     """Dipanggil CLI untuk percobaan sekali jalan. Tidak menyentuh berkas."""
     _override_cli.clear()
     if jeda is not None:
@@ -48,6 +50,8 @@ def atur_override(jeda: tuple[float, float] | None = None, paralel: int | None =
         _override_cli["paralel"] = paralel
     if satu_tab is not None:
         _override_cli["satu_tab"] = satu_tab
+    if tab_siap is not None:
+        _override_cli["tab_siap"] = tab_siap
 
 
 def _peringatkan_sekali(kunci: str, pesan: str, *arg) -> None:
@@ -131,21 +135,29 @@ def paralel(marketplace: str) -> int:
     return n
 
 
-def satu_tab_shopee() -> bool:
+def _opsi_hidup(kunci_cli: str, env: str, kunci_berkas: str) -> bool:
     """Hanya true/false (atau 1/0) yang diterima; selain itu tetap mati."""
-    if "satu_tab" in _override_cli:
-        return bool(_override_cli["satu_tab"])
-    mentah = _env("FU_SATU_TAB_SHOPEE")
+    if kunci_cli in _override_cli:
+        return bool(_override_cli[kunci_cli])
+    mentah = _env(env)
     if mentah is None:
-        mentah = _berkas().get("satu_tab_shopee")
+        mentah = _berkas().get(kunci_berkas)
     if mentah is None:
         return False
     teks = str(mentah).strip().lower()
     if teks in ("true", "1"):
         return True
     if teks not in ("false", "0"):
-        _peringatkan_sekali("satu-tab", "performa: satu_tab_shopee=%r tidak valid, dianggap false", mentah)
+        _peringatkan_sekali(kunci_cli, "performa: %s=%r tidak valid, dianggap false", kunci_berkas, mentah)
     return False
+
+
+def satu_tab_shopee() -> bool:
+    return _opsi_hidup("satu_tab", "FU_SATU_TAB_SHOPEE", "satu_tab_shopee")
+
+
+def tab_siap_shopee() -> bool:
+    return _opsi_hidup("tab_siap", "FU_TAB_SIAP_SHOPEE", "tab_siap_shopee")
 
 
 RAM_MIN_BAWAAN_MB = 1700  # pengukuran 9 Des: semua pesanan lambat terjadi di bawah 1,6 GB, yang lancar di atas 1,75 GB
@@ -179,4 +191,4 @@ def ringkasan() -> dict:
     """Konfigurasi yang berlaku saat ini; disimpan di tiap catatan metrik agar hasil bisa dikelompokkan."""
     lo, hi = jeda()
     return {"jeda_min": lo, "jeda_max": hi, "paralel_tiktok": paralel("tiktok"), "paralel_shopee": paralel("shopee"),
-            "satu_tab_shopee": satu_tab_shopee()}
+            "satu_tab_shopee": satu_tab_shopee(), "tab_siap_shopee": tab_siap_shopee()}

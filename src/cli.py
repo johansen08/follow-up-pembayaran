@@ -37,6 +37,9 @@ def main() -> None:
     ap.add_argument("--satu-tab", action="store_true",
                     help="Shopee: pakai ulang satu tab daftar pesanan (hanya untuk run ini; bawaan: "
                     "data/performa.json atau mati)")
+    ap.add_argument("--tab-siap", action="store_true",
+                    help="Shopee: muat tab pesanan berikutnya lebih dulu di dalam jeda, dipakai sekali "
+                    "(hanya untuk run ini; bawaan: data/performa.json atau mati)")
     args = ap.parse_args()
 
     if args.laporan_metrik:
@@ -64,7 +67,8 @@ def main() -> None:
     if args.uji_baca and args.kirim:
         raise SystemExit("--uji-baca hanya untuk dry-run; jangan digabung dengan --kirim")
     performa.atur_override(jeda=tuple(args.jeda) if args.jeda else None, paralel=args.paralel,
-                          satu_tab=True if args.satu_tab else None)
+                          satu_tab=True if args.satu_tab else None,
+                          tab_siap=True if args.tab_siap else None)
     metrik.catat("run_mulai", toko=[t.slug for t in daftar], kirim=args.kirim, konfig=performa.ringkasan())
 
     def kerja(toko) -> None:

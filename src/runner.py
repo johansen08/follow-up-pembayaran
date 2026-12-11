@@ -69,15 +69,25 @@ def _emit(hook: Hook | None, **ev) -> None:
         hook(ev)
 
 
-def _jeda(stop: threading.Event | None) -> None:
+def _jeda(stop: threading.Event | None, selama: Callable[[], object] | None = None) -> None:
+    """Jeda acak antar pesanan. `selama` = pekerjaan persiapan yang dikerjakan DI DALAM jeda (mis. memuat tab
+    pesanan berikutnya): total jeda tidak bertambah, tetapi memanjang bila persiapan lebih lama dari jedanya."""
     # data/performa.json / env / CLI boleh menggantinya; tanpa itu tetap JEDA_MIN..JEDA_MAX di modul ini
     lo, hi = performa.jeda((JEDA_MIN, JEDA_MAX))
     detik = random.uniform(lo, hi)
     with metrik.jeda_tercatat(detik):
-        if stop:
-            stop.wait(detik)  # langsung bangun bila user menekan Hentikan
-        else:
-            time.sleep(detik)
+        mulai = time.monotonic()
+        if selama and not (stop and stop.is_set()):
+            try:
+                selama()
+            except Exception as e:  # persiapan gagal tidak boleh menggagalkan toko
+                logs.galat("persiapan di dalam jeda", e)
+        sisa = detik - (time.monotonic() - mulai)
+        if sisa > 0:
+            if stop:
+                stop.wait(sisa)  # langsung bangun bila user menekan Hentikan
+            else:
+                time.sleep(sisa)
 
 
 def jalankan_toko(toko: Toko, kirim: bool, limit: int, pesan: str,
@@ -227,6 +237,12 @@ def _dry_run(browser, target: list[dict], pesan: str,
         ringkas[hasil] = ringkas.get(hasil, 0) + 1
         print(f"[{n}/{len(target)}] {oid}: {teks}")
         if n < len(target):
+            siapkan = getattr(obrolan, "siapkan_tab", None)
+            if siapkan:
+                try:
+                    siapkan(browser, True)
+                except Exception as e:
+                    logs.galat("persiapan tab dry-run", e)
             time.sleep(1)
     print(f"[fu] hasil cek: {ringkas}")
 
@@ -342,7 +358,9 @@ def _kirim_semua(browser, target: list[dict], log: LogKirim, pesan: str,
                 print(f"[fu] {gagal_beruntun} pesanan gagal beruntun - berhenti agar selector/sesi dicek dulu.")
                 berhenti = "Kotak chat tidak ditemukan/tidak bisa diklik, coba lagi atau cek selector"
                 break
-        _jeda(stop)
+        siapkan = getattr(obrolan, "siapkan_tab", None)
+        ada_lagi = any(x["order_id"] not in log and x["chat_link"] for x in target[n:])
+        _jeda(stop, (lambda: siapkan(browser, False)) if siapkan and ada_lagi else None)
     cek_macet()
     if not berhenti and pemantau and pemantau.menyerah:
         berhenti = PESAN_MENYERAH

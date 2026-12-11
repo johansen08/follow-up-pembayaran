@@ -89,6 +89,13 @@ python main.py --platform shopee --toko USERNAME_TOKO --satu-tab --limit 3
   tombol cari tampil, tanpa popup); tab yang tidak sehat diganti seketika. Selama dipakai, batas tunggu
   lebih pendek (`BATAS_LAMA` di `chat.py`). Tiap kegagalan tab lama mencatat `diag_tab_lama` di metrik
   (keadaan halaman, RAM, urutan pemakaian; tanpa nama pembeli).
+- **Tab siap (pra-muat di dalam jeda)**, bawaan mati: `"tab_siap_shopee": true` di `data/performa.json`, env
+  `FU_TAB_SIAP_SHOPEE=1`, atau `--tab-siap`. Setelah satu pesanan selesai, runner memuat tab pesanan berikutnya
+  DI DALAM jeda 8-20 dtk: tab dibuka, kolom cari dirender, dan tab Belum Bayar dibuktikan dari request
+  (`_pastikan_belum_bayar`). Tab itu dipakai SEKALI lalu ditutup, jadi tidak ada keadaan yang terbawa seperti
+  pada mode satu tab. Jeda total tidak dikurangi; bila muat halaman (~15-19 dtk) lebih lama dari jedanya, jeda
+  nyata ikut memanjang. Gagal menyiapkan = pesanan berikutnya membuka tab sendiri. Memakai pengaman RAM yang
+  sama (dua tab hidup bersamaan). Metrik: `tab_siap` dan `umur_tab_siap` di baris order; `tab_siap` di jenis sendiri.
 - Sudah diuji baca-saja (6 pesanan, 1 toko): sekitar 4-5 detik per pesanan, hasil sama dengan tab baru.
   **Belum diuji pada pengiriman nyata.** Uji pertama: `--satu-tab --limit 3 --kirim` pada satu toko, lalu
   cek chat ketiga pembeli secara manual. Mematikan: hapus pengaturannya.
