@@ -240,7 +240,7 @@ def _dry_run(browser, target: list[dict], pesan: str,
             siapkan = getattr(obrolan, "siapkan_tab", None)
             if siapkan:
                 try:
-                    siapkan(browser, True)
+                    siapkan(browser, target[n], True)
                 except Exception as e:
                     logs.galat("persiapan tab dry-run", e)
             time.sleep(1)
@@ -359,8 +359,8 @@ def _kirim_semua(browser, target: list[dict], log: LogKirim, pesan: str,
                 berhenti = "Kotak chat tidak ditemukan/tidak bisa diklik, coba lagi atau cek selector"
                 break
         siapkan = getattr(obrolan, "siapkan_tab", None)
-        ada_lagi = any(x["order_id"] not in log and x["chat_link"] for x in target[n:])
-        _jeda(stop, (lambda: siapkan(browser, False)) if siapkan and ada_lagi else None)
+        berikut = next((x for x in target[n:] if x["order_id"] not in log and x["chat_link"]), None)
+        _jeda(stop, (lambda: siapkan(browser, berikut, False)) if siapkan and berikut else None)
     cek_macet()
     if not berhenti and pemantau and pemantau.menyerah:
         berhenti = PESAN_MENYERAH

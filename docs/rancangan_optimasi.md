@@ -103,7 +103,17 @@ kirim ganda**; semua yang menyentuh jalur kirim diuji baca-saja dulu, lalu `--li
 **Status 11 Des 2026:** butir 7 terpasang sebagai opsi `tab_siap_shopee` (bawaan mati, belum diuji pengiriman
 nyata). Uji baca-saja: pesanan dengan tab siap 3,8-7,1 dtk (sebelumnya 18-27 dtk); menyiapkan tab 15-19 dtk.
 Temuan: `tab.get` hanya ~1,6 dtk; yang lama adalah render halaman (~10-14 dtk), jadi tab siap harus menunggu
-kolom cari dan verifikasi Belum Bayar, bukan hanya membuka halaman. Butir 8 dan 9 (TikTok, `sleep(2)`) belum dikerjakan.
+kolom cari dan verifikasi Belum Bayar, bukan hanya membuka halaman. 
+**Butir 9 selesai (Shopee)**: `sleep(2)` di `_pastikan_belum_bayar` diganti menunggu kartu pesanan pertama tampil
+(`_tunggu_daftar_terender`, batas 2 dtk bila daftar kosong). Uji baca-saja: fase `pastikan_belum_bayar`
+2,0 dtk menjadi 0,3 dtk, hasil sama. Berlaku tanpa opsi apa pun. `sleep` lain (0,3-1 dtk) adalah selang
+polling atau jeda mengetik dan sengaja dibiarkan.
+
+**Butir 8 terpasang sebagai opsi `tab_siap_tiktok`** (bawaan mati, `--tab-siap`, `FU_TAB_SIAP_TIKTOK`): chat
+pesanan berikutnya dibuka dan riwayatnya ditunggu di dalam jeda, lalu dipakai sekali oleh pesanan itu.
+Saat dipakai, identitas percakapan dan "pesan sudah ada" dibaca ulang seperti biasa; hanya kestabilan riwayat
+yang dipersingkat (1 dtk, bukan 3+2,5 dtk). Tab yang tidak terverifikasi ditutup. Uji baca-saja `minzo-store`:
+10-14 dtk menjadi 3,7-4,8 dtk per pesanan; menyiapkan tab 9-11 dtk. Belum diuji pengiriman nyata.
 7. **Tab pra-pemanasan (Shopee)**: selama jeda 8-20 dtk, buka tab baru dan muat halaman Belum Bayar di latar
    belakang; pesanan berikutnya memakai tab itu **sekali** lalu ditutup. Tidak ada keadaan yang terbawa
    (tidak ada mode gagal "tab rusak"), tetapi 14-19 dtk waktu muat tersembunyi di jeda. Dijaga RAM yang sama

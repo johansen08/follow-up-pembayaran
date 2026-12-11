@@ -38,7 +38,7 @@ def main() -> None:
                     help="Shopee: pakai ulang satu tab daftar pesanan (hanya untuk run ini; bawaan: "
                     "data/performa.json atau mati)")
     ap.add_argument("--tab-siap", action="store_true",
-                    help="Shopee: muat tab pesanan berikutnya lebih dulu di dalam jeda, dipakai sekali "
+                    help="muat tab chat pesanan berikutnya lebih dulu di dalam jeda, dipakai sekali "
                     "(hanya untuk run ini; bawaan: data/performa.json atau mati)")
     args = ap.parse_args()
 

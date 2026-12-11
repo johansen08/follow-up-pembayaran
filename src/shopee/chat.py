@@ -310,6 +310,24 @@ def _muatan_daftar(p) -> bool:
     return T_CARI in p.url and isinstance(isi, dict) and not isi.get("search_param")
 
 
+_JS_DAFTAR_TAMPIL = "return document.querySelectorAll('[data-testid=\"order-card-header\"]').length"
+
+
+def _tunggu_daftar_terender(tab, maks: float = 2.0) -> None:
+    """Menunggu KEJADIAN (kartu pesanan pertama tampil), bukan jeda tetap 2 dtk. Daftar kosong tidak punya kartu,
+    jadi batasnya tetap `maks`: kasus itu sama lambatnya dengan sebelumnya. Sesudah kartu tampil, 0,3 dtk
+    untuk render yang tersisa."""
+    batas = time.monotonic() + maks
+    while time.monotonic() < batas:
+        try:
+            if tab.run_js(_JS_DAFTAR_TAMPIL, timeout=2):
+                time.sleep(0.3)
+                return
+        except Exception:
+            pass
+        time.sleep(0.15)
+
+
 def _pastikan_belum_bayar(tab, sadap: Penyadap) -> None:
     """Buktikan dari request bahwa halaman memuat tab Belum Bayar. Tampilan tidak bisa dipercaya:
     tur onboarding Seller Centre memaksa halaman ke tab 'Semua' (dan tab yang tampak aktif bisa
@@ -317,7 +335,7 @@ def _pastikan_belum_bayar(tab, sadap: Penyadap) -> None:
     for percobaan in (1, 2):
         paket = sadap.tunggu(_muatan_daftar, 30)
         if paket and _permintaan(paket).get("order_list_tab") == TAB_BELUM_BAYAR:
-            time.sleep(2)  # biarkan daftar awal selesai dimuat supaya tidak menimpa hasil pencarian
+            _tunggu_daftar_terender(tab)  # biarkan daftar awal tampil supaya tidak menimpa hasil pencarian
             return
         if sesi.di_halaman_login(tab.url):
             raise Ditolak(sesi.PESAN_SESI_HABIS)
@@ -542,7 +560,7 @@ def _diagnosis(kerja: TabKerja) -> dict:
     return d
 
 
-def siapkan_tab(browser, hanya_baca: bool) -> None:
+def siapkan_tab(browser, berikutnya: dict | None, hanya_baca: bool) -> None:
     """Dipanggil runner di dalam jeda: muat tab daftar pesanan lebih dulu untuk pesanan berikutnya.
     Tab ini dipakai SEKALI (tanpa keadaan yang terbawa) lalu ditutup. Gagal = diam-diam dilewati; pesanan
     berikutnya membuka tab sendiri seperti biasa."""

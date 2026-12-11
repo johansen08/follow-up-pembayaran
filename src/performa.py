@@ -1,15 +1,17 @@
 """Pengaturan kinerja (kecepatan) yang bisa diubah TANPA mengubah kode: data/performa.json.
 
-    {"jeda_min": 8, "jeda_max": 20, "paralel": {"tiktok": 1, "shopee": 1}, "satu_tab_shopee": false, "tab_siap_shopee": false}
+    {"jeda_min": 8, "jeda_max": 20, "paralel": {"tiktok": 1, "shopee": 1}, "satu_tab_shopee": false, "tab_siap_shopee": false, "tab_siap_tiktok": false}
 
 Semua nilai bawaan sama persis dengan perilaku sebelum berkas ini ada (jeda 8-20 dtk, satu toko sekali
 jalan per marketplace), jadi tanpa berkas ini program tidak berubah. Nilai yang tidak valid diabaikan
 (dipakai nilai bawaan) dan dicatat di log, bukan membuat program gagal jalan.
 
 Urutan prioritas: argumen CLI (override_cli) > variabel lingkungan > data/performa.json > bawaan.
-  FU_JEDA_MIN, FU_JEDA_MAX, FU_PARALEL_TIKTOK, FU_PARALEL_SHOPEE, FU_SATU_TAB_SHOPEE, FU_TAB_SIAP_SHOPEE
+  FU_JEDA_MIN, FU_JEDA_MAX, FU_PARALEL_TIKTOK, FU_PARALEL_SHOPEE, FU_SATU_TAB_SHOPEE, FU_TAB_SIAP_SHOPEE, FU_TAB_SIAP_TIKTOK
 
 `satu_tab_shopee` = pakai ulang satu tab daftar pesanan Shopee antar pesanan (bawaan mati).
+`tab_siap_tiktok` = sama untuk TikTok: chat pesanan berikutnya dibuka dan riwayatnya ditunggu di dalam jeda;
+identitas, riwayat, dan 'pesan sudah ada' dibaca ulang saat tab dipakai (bawaan mati).
 `tab_siap_shopee` = tab pesanan berikutnya dimuat lebih dulu di dalam jeda lalu dipakai SEKALI (bawaan mati).
 Jeda total antar pesanan tidak dikurangi; waktu muat halaman hanya ikut dihitung di dalamnya. Memakai pengaman RAM yang sama.
 `satu_tab_ram_min_mb` = pengaman: bila RAM bebas di bawah angka ini (bawaan 1700 MB), satu tab tidak dipakai
@@ -156,6 +158,10 @@ def satu_tab_shopee() -> bool:
     return _opsi_hidup("satu_tab", "FU_SATU_TAB_SHOPEE", "satu_tab_shopee")
 
 
+def tab_siap_tiktok() -> bool:
+    return _opsi_hidup("tab_siap", "FU_TAB_SIAP_TIKTOK", "tab_siap_tiktok")
+
+
 def tab_siap_shopee() -> bool:
     return _opsi_hidup("tab_siap", "FU_TAB_SIAP_SHOPEE", "tab_siap_shopee")
 
@@ -191,4 +197,5 @@ def ringkasan() -> dict:
     """Konfigurasi yang berlaku saat ini; disimpan di tiap catatan metrik agar hasil bisa dikelompokkan."""
     lo, hi = jeda()
     return {"jeda_min": lo, "jeda_max": hi, "paralel_tiktok": paralel("tiktok"), "paralel_shopee": paralel("shopee"),
-            "satu_tab_shopee": satu_tab_shopee(), "tab_siap_shopee": tab_siap_shopee()}
+            "satu_tab_shopee": satu_tab_shopee(), "tab_siap_shopee": tab_siap_shopee(),
+            "tab_siap_tiktok": tab_siap_tiktok()}

@@ -20,7 +20,7 @@ import re
 import time
 from typing import Callable
 
-from . import logs, metrik
+from . import logs, metrik, performa
 from .browser import buka_tab, kunci_tab
 from .config import BASE_URL, INPUT_SELECTORS
 
@@ -166,8 +166,9 @@ def riwayat_termuat(tab, min_s: float = 3.0, stabil_s: float = 2.5, maks_s: floa
             return False
 
 
-def _periksa(tab, pesanan: dict, pesan: str):
-    """Return (kotak input, pesan sudah ada di percakapan). Kotak None bila input tidak ditemukan atau
+def _periksa(tab, pesanan: dict, pesan: str, siap: bool = False):
+    """`siap` = tab sudah dimuat dan diverifikasi di dalam jeda: riwayatnya hanya perlu dipastikan masih stabil,
+    sedangkan identitas dan 'pesan sudah ada' tetap dibaca ulang di bawah. Return (kotak input, pesan sudah ada di percakapan). Kotak None bila input tidak ditemukan atau
     percakapan/riwayat tidak terverifikasi (dalam semua kasus itu JANGAN mengirim)."""
     oid = pesanan["order_id"]
     with metrik.fase("cari_input"):
@@ -183,7 +184,7 @@ def _periksa(tab, pesanan: dict, pesan: str):
         metrik.tandai(alasan_gagal=alasan)
         return None, False
     with metrik.fase("riwayat_termuat"):
-        termuat = riwayat_termuat(tab)
+        termuat = riwayat_termuat(tab, min_s=1.0, stabil_s=1.0, maks_s=10.0) if siap else riwayat_termuat(tab)
     if not termuat:
         print("   ! riwayat chat belum selesai termuat, tidak dikirim demi mencegah pesan ganda")
         metrik.tandai(alasan_gagal="riwayat belum selesai termuat (teks halaman terus berubah)")
@@ -241,6 +242,57 @@ def _tutup_tab(tab, sebelum_tutup: Callable[[], object] | None) -> None:
         pass
 
 
+def _ram_cukup() -> bool:
+    """Tab siap menambah satu tab yang hidup bersamaan: pakai ambang RAM yang sama dengan opsi satu tab."""
+    minimal = performa.satu_tab_ram_min_mb()
+    if minimal <= 0:
+        return True
+    ada = performa.ram_tersedia_mb()
+    return ada is not None and ada >= minimal
+
+
+def _buang_tab_siap(browser) -> None:
+    siap = getattr(browser, "_tab_siap", None)
+    browser._tab_siap = None
+    if siap:
+        _tutup_tab(siap[1], None)
+
+
+def siapkan_tab(browser, berikutnya: dict | None, hanya_baca: bool = False) -> None:
+    """Dipanggil runner di dalam jeda: buka chat pesanan berikutnya dan tunggu halaman serta riwayatnya selesai
+    dimuat. Tidak mengetik apa pun. Tab dipakai SEKALI oleh pesanan itu (kirim/periksa) lalu ditutup. Hanya
+    dipakai bila halaman terbukti identitasnya; gagal apa pun = ditutup, pesanan membuka tab sendiri."""
+    if not performa.tab_siap_tiktok() or not berikutnya or not berikutnya.get("chat_link") or not _ram_cukup():
+        return
+    _buang_tab_siap(browser)
+    tab = None
+    try:
+        mulai = time.monotonic()
+        tab = buka_tab(browser, BASE_URL + berikutnya["chat_link"])
+        ok = _cari_input(tab) is not None and halaman_siap(tab, berikutnya) is None and riwayat_termuat(tab)
+        if not ok:
+            raise RuntimeError("halaman chat tidak terverifikasi")
+        browser._tab_siap = (berikutnya["order_id"], tab, time.monotonic())
+        metrik.catat("tab_siap", detik=round(time.monotonic() - mulai, 2))
+    except Exception as e:
+        if tab:
+            _tutup_tab(tab, None)
+        logs.galat("menyiapkan tab chat TikTok di jeda", e)
+
+
+def _tab_untuk(browser, pesanan: dict):
+    """(tab, siap). Tab siap hanya untuk pesanan yang tepat sama; selain itu ditutup dan tab baru dibuka."""
+    siap = getattr(browser, "_tab_siap", None)
+    if siap:
+        browser._tab_siap = None
+        if siap[0] == pesanan["order_id"]:
+            metrik.tandai(tab_siap=True, umur_tab_siap=round(time.monotonic() - siap[2], 1))
+            return siap[1], True
+        _tutup_tab(siap[1], None)
+    with metrik.fase("buka_tab"):
+        return buka_tab(browser, BASE_URL + pesanan["chat_link"]), False
+
+
 def periksa_lewat_ui(browser, pesanan: dict, pesan: str, percobaan: int = 2,
                      sebelum_tutup: Callable[[], object] | None = None) -> str:
     """DRY-RUN: buka chat & cek riwayat saja. Tidak mengetik, tidak menekan Enter, tidak menulis log.
@@ -251,9 +303,8 @@ def periksa_lewat_ui(browser, pesanan: dict, pesan: str, percobaan: int = 2,
         tab = None
         try:
             metrik.tandai(percobaan=ke)
-            with metrik.fase("buka_tab"):
-                tab = buka_tab(browser, BASE_URL + pesanan["chat_link"])
-            box, ada = _periksa(tab, pesanan, pesan)
+            tab, siap = _tab_untuk(browser, pesanan)
+            box, ada = _periksa(tab, pesanan, pesan, siap)
             if not box:
                 return BELUM_KETIK
             return SUDAH_ADA if ada else PERLU_KIRIM
@@ -297,10 +348,9 @@ def _kirim_sekali(browser, pesanan: dict, pesan: str, sebelum_ketik: Callable[[]
     """Buka chat pesanan, ketik pesan, Enter, verifikasi. `sebelum_ketik` dipanggil tepat sebelum
     mengetik (untuk mencatat 'mencoba' ke log). `pesanan` = dict dengan order_id, pembeli, chat_link."""
     oid = pesanan["order_id"]
-    with metrik.fase("buka_tab"):
-        tab = buka_tab(browser, BASE_URL + pesanan["chat_link"])
+    tab, siap = _tab_untuk(browser, pesanan)
     try:
-        box, ada = _periksa(tab, pesanan, pesan)
+        box, ada = _periksa(tab, pesanan, pesan, siap)
         if not box:
             return BELUM_KETIK
         if ada:
