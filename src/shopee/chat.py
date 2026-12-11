@@ -20,16 +20,17 @@ Semua pemeriksaan di atas tetap berlaku. Gagal apa pun SEBELUM mengetik di tab l
 
 from __future__ import annotations
 
+import json
 import re
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Callable
+from typing import Callable, NamedTuple
 from urllib.parse import parse_qs, urlparse
 
 from .. import logs, metrik, performa
 from ..browser import kunci_tab
-from ..chat import (BELUM_KETIK, PANJANG_KUNCI, PERLU_KIRIM, SUDAH_ADA, SUDAH_DIHUBUNGI, TAK_LAYAK, TERKIRIM,
-                    TIDAK_PASTI, _ringkas_error, _tutup_tab)
+from ..chat import (BATAL_SEBELUM_ENTER, BELUM_KETIK, DITOLAK_TETAP, PANJANG_KUNCI, PERLU_KIRIM, SUDAH_ADA,
+                    SUDAH_DIHUBUNGI, TAK_LAYAK, TERKIRIM, TIDAK_PASTI, _ringkas_error, _tutup_tab)
 from ..config import PESAN_DEFAULT
 from . import sesi
 from .config import BATAS_RIWAYAT, BLOKIR_KIRIM, TAB_BELUM_BAYAR, URL_BELUM_BAYAR
@@ -57,6 +58,33 @@ return d ? (d.innerText || '').trim() : '';
 
 class Ditolak(Exception):
     """Pemeriksaan tidak lolos sebelum mengetik: aman, tidak ada yang dikirim."""
+
+
+class DitolakTetap(Ditolak):
+    """Ditolak dengan alasan yang akan sama pada percobaan berikutnya (tidak ada gunanya diulang)."""
+
+
+class TabHilang(Exception):
+    """Koneksi ke tab terputus (pendengar jaringan DrissionPage berhenti)."""
+
+
+# Alasan dari periksa_percakapan yang berasal dari data pembeli, bukan dari keadaan halaman.
+ALASAN_TETAP = ("nama pembeli percakapan tidak cocok", "chat dengan pembeli ini diblokir/dibatasi")
+
+
+class Batas(NamedTuple):
+    """Lama menunggu (detik). Tab yang dipakai ulang sudah termuat, jadi gagal cepat."""
+    kolom: float
+    hasil_cari: float
+    kartu: float
+    buka_chat: float
+    riwayat: float
+    kotak: float
+    header: float
+
+
+BATAS_BARU = Batas(30, 20, 20, 25, 25, 10, 10)
+BATAS_LAMA = Batas(5, 8, 8, 10, 10, 5, 5)
 
 
 # ---------------------------------------------------------------- keputusan (fungsi murni)
@@ -178,7 +206,10 @@ class Penyadap:
             sisa = selesai - jam()
             if sisa <= 0:
                 return None
-            p = self.tab.listen.wait(timeout=min(sisa, 1.0), raise_err=False)
+            try:
+                p = self.tab.listen.wait(timeout=min(sisa, 1.0), raise_err=False)
+            except UnboundLocalError as e:  # DrissionPage: pendengar sudah berhenti karena tab/koneksi hilang
+                raise TabHilang("koneksi ke tab terputus") from e
             if p:
                 self.simpan.append(p)
 
@@ -298,12 +329,13 @@ def _pastikan_belum_bayar(tab, sadap: Penyadap) -> None:
     raise Ditolak("halaman pesanan tidak terbuka di tab Belum Bayar")
 
 
-def _cari_pesanan(tab, sadap: Penyadap, pesanan: dict, sudah_dimuat: bool = False) -> str | None:
+def _cari_pesanan(tab, sadap: Penyadap, pesanan: dict, sudah_dimuat: bool = False,
+                  batas: Batas = BATAS_BARU) -> str | None:
     """Cari No. Pesanan di tab Belum Bayar. TAK_LAYAK bila server menyatakan sudah tidak ada.
     `sudah_dimuat` = tab dipakai ulang: tidak ada muatan awal yang ditunggu; request pencariannya
     sendiri tetap wajib berasal dari tab Belum Bayar."""
     with metrik.fase("tunggu_kolom_cari"):  # halaman SPA harus selesai dirender sebelum kolom ada
-        kolom = tab.ele('css:[data-testid="order-list-search-input"] input', timeout=30)
+        kolom = tab.ele('css:[data-testid="order-list-search-input"] input', timeout=batas.kolom)
     if not kolom:
         if sesi.di_halaman_login(tab.url):
             raise Ditolak(sesi.PESAN_SESI_HABIS)
@@ -311,7 +343,8 @@ def _cari_pesanan(tab, sadap: Penyadap, pesanan: dict, sudah_dimuat: bool = Fals
     if not sudah_dimuat:
         with metrik.fase("pastikan_belum_bayar"):
             _pastikan_belum_bayar(tab, sadap)
-    kolom = tab.ele('css:[data-testid="order-list-search-input"] input', timeout=10)  # bisa dirender ulang
+    kolom = tab.ele('css:[data-testid="order-list-search-input"] input',
+                    timeout=min(10, batas.kolom))  # bisa dirender ulang
     if not kolom:
         raise Ditolak("kolom pencarian pesanan tidak ditemukan")
     sadap.bersihkan()
@@ -329,7 +362,7 @@ def _cari_pesanan(tab, sadap: Penyadap, pesanan: dict, sudah_dimuat: bool = Fals
             and (isi.get("search_param") or {}).get("keyword") == pesanan["order_id"]
 
     with metrik.fase("tunggu_hasil_cari"):
-        paket = sadap.tunggu(hasil_cari, 20)
+        paket = sadap.tunggu(hasil_cari, batas.hasil_cari)
     # WAJIB: pencarian di tab lain juga menemukan pesanan yang sudah dibayar
     if paket and _permintaan(paket).get("order_list_tab") != TAB_BELUM_BAYAR:
         raise Ditolak("pencarian tidak berjalan di tab Belum Bayar")
@@ -345,13 +378,14 @@ def _cari_pesanan(tab, sadap: Penyadap, pesanan: dict, sudah_dimuat: bool = Fals
 def _periksa(tab, sadap: Penyadap, pesanan: dict, pesan: str, sudah_dimuat: bool = False):
     """Return (keputusan, kotak input, id percakapan). Keputusan: PERLU_KIRIM / SUDAH_ADA /
     SUDAH_DIHUBUNGI / TAK_LAYAK. Raise Ditolak bila tidak bisa diverifikasi."""
+    batas = BATAS_LAMA if sudah_dimuat else BATAS_BARU
     with metrik.fase("cari_pesanan"):
-        tak_layak = _cari_pesanan(tab, sadap, pesanan, sudah_dimuat)
+        tak_layak = _cari_pesanan(tab, sadap, pesanan, sudah_dimuat, batas)
     if tak_layak:
         print("   - pesanan sudah tidak berstatus Belum Bayar, tidak dikirim")
         return TAK_LAYAK, None, None
     with metrik.fase("kartu_pesanan"):
-        tombol = _kartu_pesanan(tab, pesanan)
+        tombol = _kartu_pesanan(tab, pesanan, batas.kartu)
     if not tombol:
         raise Ditolak("kartu pesanan dengan nomor & pembeli yang cocok tidak ditemukan")
     sadap.bersihkan()
@@ -360,13 +394,13 @@ def _periksa(tab, sadap: Penyadap, pesanan: dict, pesan: str, sudah_dimuat: bool
     pembeli = str(pesanan["id_pembeli"])
     with metrik.fase("buka_minichat"):
         paket = sadap.tunggu(lambda p: T_REDIRECT in p.url and isinstance(_permintaan(p), dict)
-                             and str(_permintaan(p).get("user_id")) == pembeli, 25)
+                             and str(_permintaan(p).get("user_id")) == pembeli, batas.buka_chat)
     if not paket:
         raise Ditolak("minichat tidak merespons klik tombol chat")
     jawab = _jawaban(paket)
     alasan = periksa_percakapan(_permintaan(paket), jawab, pesanan)
     if alasan:
-        raise Ditolak(alasan)
+        raise (DitolakTetap if alasan in ALASAN_TETAP else Ditolak)(alasan)
     percakapan = str(jawab["id"])
 
     def riwayat_ini(p):
@@ -376,7 +410,7 @@ def _periksa(tab, sadap: Penyadap, pesanan: dict, pesan: str, sudah_dimuat: bool
             and q.get("shop_id") == [str(pesanan["shop_id"])] and q.get("offset") == ["0"]
 
     with metrik.fase("tunggu_riwayat"):
-        paket = sadap.tunggu(riwayat_ini, 25)
+        paket = sadap.tunggu(riwayat_ini, batas.riwayat)
     if not paket:
         raise Ditolak("riwayat chat tidak termuat")
     riwayat = _jawaban(paket)
@@ -385,11 +419,11 @@ def _periksa(tab, sadap: Penyadap, pesanan: dict, pesan: str, sudah_dimuat: bool
         raise Ditolak(alasan)
 
     with metrik.fase("cari_input"):
-        box = _cari_input(tab)
+        box = _cari_input(tab, batas.kotak)
     if not box:
         raise Ditolak("kotak input chat tidak ditemukan")
     with metrik.fase("tunggu_header"):
-        header_cocok = _tunggu_header(box, pesanan["pembeli"])
+        header_cocok = _tunggu_header(box, pesanan["pembeli"], batas.header)
     if not header_cocok:
         raise Ditolak("nama di header minichat bukan pembeli pesanan ini")
 
@@ -457,13 +491,63 @@ def lupakan_tab(browser) -> None:
     browser._tab_daftar = None
 
 
+# Keadaan halaman daftar pesanan: kolom/tombol cari ada, tidak tertutup popup. Hasilnya JSON.
+_JS_KESEHATAN = r"""
+const tampil = e => e.offsetParent !== null;
+return JSON.stringify({
+  vis: document.visibilityState,
+  kolom: [...document.querySelectorAll('[data-testid="order-list-search-input"] input')].filter(tampil).length,
+  tombol: [...document.querySelectorAll('[data-testid="order-list-search"]')].filter(tampil).length,
+  popup: [...document.querySelectorAll('.eds-modal__content,.eds-popover__content')].filter(tampil)
+    .slice(0, 3).map(e => ({kelas: e.className.toString().slice(0, 40), panjang: (e.innerText || '').length,
+                            awal: (e.innerText || '').trim().slice(0, 30)}))
+});
+"""
+
+
+def _kesehatan(tab) -> dict:
+    try:
+        d = json.loads(tab.run_js(_JS_KESEHATAN, timeout=3))
+    except Exception as e:
+        return {"galat": _ringkas_error(e)}
+    return d if isinstance(d, dict) else {"galat": "bentuk tidak dikenal"}
+
+
+def _tab_sehat(tab) -> str | None:
+    """Alasan tab lama tidak boleh dipakai, atau None bila sehat. Murah (satu panggilan, maks. 3 dtk)."""
+    d = _kesehatan(tab)
+    if d.get("galat"):
+        return f"tab tidak merespons ({d['galat']})"
+    if d.get("vis") != "visible":
+        return f"tab tidak terlihat ({d.get('vis')})"
+    if not d.get("kolom") or not d.get("tombol"):
+        return "kolom/tombol cari tidak tampil"
+    if d.get("popup"):
+        return "ada popup di atas halaman"
+    return None
+
+
+def _diagnosis(kerja: TabKerja) -> dict:
+    """Keadaan tab lama saat gagal, untuk metrik. Tidak memuat nama pembeli; teks popup dipotong 30 karakter."""
+    d = _kesehatan(kerja.tab)
+    try:
+        d["jalur"] = urlparse(kerja.tab.url or "").path[:60]
+    except Exception:
+        pass
+    d.update(pakai_ke=kerja.dipakai, ram_mb=performa.ram_tersedia_mb())
+    return d
+
+
 def _ambil_tab(browser, pesanan: dict, hanya_baca: bool, satu_tab: bool) -> TabKerja:
     simpanan = getattr(browser, "_tab_daftar", None)
     if simpanan:
         browser._tab_daftar = None  # dikembalikan oleh _lepas_tab hanya bila hasilnya bersih
         if satu_tab and simpanan.cocok(pesanan, hanya_baca):
-            metrik.tandai(tab_dipakai_ulang=True)
-            return simpanan
+            alasan = _tab_sehat(simpanan.tab)
+            if not alasan:
+                metrik.tandai(tab_dipakai_ulang=True)
+                return simpanan
+            _tab_lama_gagal(alasan, simpanan)  # diganti sebelum dipakai: murah, tidak menunggu batas waktu
         _tutup_tab(simpanan.tab, None)
     return TabKerja(*_buka(browser, hanya_baca), hanya_baca)
 
@@ -484,9 +568,11 @@ def _lepas_tab(browser, kerja: TabKerja, pesanan: dict, simpan: bool,
     browser._tab_daftar = kerja
 
 
-def _tab_lama_gagal(alasan: str) -> None:
+def _tab_lama_gagal(alasan: str, kerja: TabKerja | None = None) -> None:
     print(f"   ! gagal di tab lama ({alasan}), diulang di tab baru")
     metrik.tandai(gagal_tab_lama=alasan)
+    if kerja:
+        metrik.tandai(diag_tab_lama=_diagnosis(kerja))
 
 
 def periksa_lewat_ui(browser, pesanan: dict, pesan: str, percobaan: int = 2,
@@ -504,14 +590,14 @@ def periksa_lewat_ui(browser, pesanan: dict, pesan: str, percobaan: int = 2,
             return hasil
         except Ditolak as e:
             if lama:
-                _tab_lama_gagal(str(e))
+                _tab_lama_gagal(str(e), kerja)
                 continue
             print(f"   ! {e}")
             metrik.tandai(alasan_gagal=str(e), percobaan=ke)
-            return BELUM_KETIK
+            return DITOLAK_TETAP if isinstance(e, DitolakTetap) else BELUM_KETIK
         except Exception as e:
             if lama:
-                _tab_lama_gagal(_ringkas_error(e))
+                _tab_lama_gagal(_ringkas_error(e), kerja)
                 continue
             metrik.tandai(error=_ringkas_error(e), percobaan=ke)
             print(f"   ! error browser saat cek chat ({_ringkas_error(e)}), percobaan {ke}/{percobaan}")
@@ -555,27 +641,29 @@ def _coba_kirim(browser, pesanan: dict, pesan: str, sebelum_ketik: Callable[[], 
             lama = kerja.dipakai > 0
             hasil = _kirim(kerja.tab, kerja.sadap, pesanan, pesan.strip(), tandai, ditekan, sudah_dimuat=lama)
             if lama and hasil == BELUM_KETIK and not dicatat:
-                _tab_lama_gagal("kotak chat tidak siap")
+                _tab_lama_gagal("kotak chat tidak siap", kerja)
                 continue
             simpan = satu_tab and hasil in _HASIL_BERSIH and ram_cukup()  # RAM bisa turun selama pesanan ini
             return hasil
         except Ditolak as e:
             if lama and not dicatat:
-                _tab_lama_gagal(str(e))
+                _tab_lama_gagal(str(e), kerja)
                 continue
             print(f"   ! {e}, tidak dikirim")
             metrik.tandai(alasan_gagal=str(e), percobaan=ke)
-            return TIDAK_PASTI if dicatat else BELUM_KETIK
+            if dicatat:
+                return TIDAK_PASTI if ditekan else BATAL_SEBELUM_ENTER
+            return DITOLAK_TETAP if isinstance(e, DitolakTetap) else BELUM_KETIK
         except Exception as e:
             if lama and not dicatat:
-                _tab_lama_gagal(_ringkas_error(e))
+                _tab_lama_gagal(_ringkas_error(e), kerja)
                 continue
             metrik.tandai(error=_ringkas_error(e), percobaan=ke, sudah_mengetik=bool(dicatat))
             print(f"   ! error browser saat kirim ({_ringkas_error(e)})")
             logs.galat(f"kirim Shopee {pesanan['order_id']} percobaan {ke}/{percobaan} "
                        f"(sudah mengetik: {bool(dicatat)})", e)
-            if dicatat:
-                return TIDAK_PASTI
+            if dicatat:  # hanya Enter yang mengirim: bila belum ditekan, pesan pasti belum terkirim
+                return TIDAK_PASTI if ditekan else BATAL_SEBELUM_ENTER
             print(f"   percobaan {ke}/{percobaan}")
             ke += 1
         finally:
@@ -641,7 +729,7 @@ def _kirim(tab, sadap: Penyadap, pesanan: dict, pesan: str, sebelum_ketik: Calla
         _kosongkan(box)
         print("   ! isi kotak ketik / fokus / percakapan tidak sesuai, Enter TIDAK ditekan")
         metrik.tandai(alasan_gagal="isi kotak/fokus/percakapan tidak sesuai sebelum Enter")
-        return TIDAK_PASTI
+        return BATAL_SEBELUM_ENTER
     with metrik.fase("verifikasi_kirim"):
         return verifikasi_kirim(sadap, pesanan, percakapan, pesan, bisa_dipastikan=ditekan)
 

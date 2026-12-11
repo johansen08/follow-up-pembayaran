@@ -37,7 +37,7 @@ def _status_log(status: str, aktif: set[tuple[str, str]], slug: str, no: str) ->
         return "terkirim"
     if status == "mencoba":  # sedang diproses bila memang itu pesanan yang aktif, selain itu gagal di tengah jalan
         return "mencoba" if (slug, no) in aktif else "perlu_dicek"
-    if status == "tidak_pasti":
+    if status in ("tidak_pasti", "ditolak_tetap"):
         return "perlu_dicek"
     return None
 

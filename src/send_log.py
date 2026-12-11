@@ -38,6 +38,15 @@ class LogKirim:
         }
         self._simpan()
 
+    def hapus_percobaan(self, order_id: str) -> bool:
+        """Hapus catatan 'mencoba' yang terbukti tidak jadi (Enter tidak pernah ditekan) supaya pesanan boleh
+        dicoba lagi. Status lain (terkirim, tidak_pasti, ...) tidak pernah dihapus lewat sini."""
+        if self._data.get(order_id, {}).get("status") != "mencoba":
+            return False
+        del self._data[order_id]
+        self._simpan()
+        return True
+
     def ubah_status(self, order_id: str, status: str) -> None:
         self._data[order_id]["status"] = status
         self._simpan()

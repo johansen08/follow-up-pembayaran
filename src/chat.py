@@ -29,6 +29,8 @@ SUDAH_ADA = "sudah_ada"        # pesan sama sudah ada di percakapan (tidak dikir
 TERKIRIM = "terkirim"          # terbukti muncul di percakapan
 BELUM_KETIK = "belum_ketik"    # gagal sebelum mengetik apa pun / percakapan tak terverifikasi (aman dicoba lagi)
 TIDAK_PASTI = "tidak_pasti"    # Enter sudah ditekan tapi tidak terverifikasi (JANGAN kirim ulang otomatis)
+BATAL_SEBELUM_ENTER = "batal_sebelum_enter"  # sudah mengetik tetapi Enter TIDAK pernah ditekan: pasti belum terkirim
+DITOLAK_TETAP = "ditolak_tetap"  # ditolak sebelum mengetik dengan alasan yang akan sama lagi (mis. nama pembeli)
 PERLU_KIRIM = "perlu_kirim"    # hanya dry-run: pesan belum ada di percakapan, akan dikirim bila --kirim
 # Dipakai Shopee:
 SUDAH_DIHUBUNGI = "sudah_dihubungi"  # pembeli baru saja di-FU / kartu pesanan sudah dikirim: lewati

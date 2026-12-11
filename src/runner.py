@@ -204,6 +204,7 @@ _KEPUTUSAN = {
     chat.BELUM_KETIK: "TIDAK BISA DICEK (kotak input chat tidak ditemukan)",
     chat.SUDAH_DIHUBUNGI: "TIDAK PERLU KIRIM (pembeli sudah dihubungi)",
     chat.TAK_LAYAK: "DILEWATI (sudah tidak Belum Bayar)",
+    chat.DITOLAK_TETAP: "DILEWATI (percakapan ditolak tetap, cek manual)",
 }
 
 
@@ -314,6 +315,12 @@ def _kirim_semua(browser, target: list[dict], log: LogKirim, pesan: str,
         elif hasil == chat.TAK_LAYAK:  # keadaan wajar (mis. baru saja dibayar), bukan kegagalan
             _emit(hook, t="hasil", no=oid, status="dilewati")
             continue
+        elif hasil == chat.DITOLAK_TETAP:  # alasannya sama di run berikutnya: jangan diulang, tampilkan untuk dicek
+            log.catat(oid, "ditolak_tetap", o["pembeli"])
+            print(f"[fu] {oid} dicatat 'ditolak_tetap': cek chat pembeli secara manual. "
+                  "Hapus catatannya di send_log.json bila ingin dicoba lagi.")
+            _emit(hook, t="hasil", no=oid, status="dilewati")
+            continue
         elif hasil == chat.TIDAK_PASTI:
             log.ubah_status(oid, "tidak_pasti")
             print("[fu] BERHENTI: pengiriman tidak terverifikasi. Cek chat order ini manual; "
@@ -323,6 +330,9 @@ def _kirim_semua(browser, target: list[dict], log: LogKirim, pesan: str,
             berhenti = f"Cek chat pesanan {oid} secara manual"
             break
         else:
+            if hasil == chat.BATAL_SEBELUM_ENTER and log.hapus_percobaan(oid):
+                print(f"[fu] {oid}: Enter tidak pernah ditekan, pesan pasti belum terkirim; "
+                      "dicoba lagi pada run berikutnya")
             _emit(hook, t="hasil", no=oid, status="dilewati")
             if not kena_captcha:  # gagal karena captcha bukan tanda selector/sesi bermasalah
                 gagal_beruntun += 1

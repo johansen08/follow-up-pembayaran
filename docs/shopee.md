@@ -85,6 +85,10 @@ python main.py --platform shopee --toko USERNAME_TOKO --satu-tab --limit 3
   bisa sangat lambat (hingga 300 detik). Ambang 1700 MB berasal dari satu rangkaian pengukuran
   (9 Des 2026), bukan nilai yang sudah teruji luas. Pesan `satu tab ditunda: RAM bebas ...` di log
   menandakan pengaman bekerja; di mesin dengan RAM bebas hanya 1-2 GB, opsi ini akan sering tertunda.
+- **Tab lama gagal cepat**: sebelum dipakai ulang tab diperiksa satu panggilan (<= 3 dtk: terlihat, kolom dan
+  tombol cari tampil, tanpa popup); tab yang tidak sehat diganti seketika. Selama dipakai, batas tunggu
+  lebih pendek (`BATAS_LAMA` di `chat.py`). Tiap kegagalan tab lama mencatat `diag_tab_lama` di metrik
+  (keadaan halaman, RAM, urutan pemakaian; tanpa nama pembeli).
 - Sudah diuji baca-saja (6 pesanan, 1 toko): sekitar 4-5 detik per pesanan, hasil sama dengan tab baru.
   **Belum diuji pada pengiriman nyata.** Uji pertama: `--satu-tab --limit 3 --kirim` pada satu toko, lalu
   cek chat ketiga pembeli secara manual. Mematikan: hapus pengaturannya.

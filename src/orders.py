@@ -50,7 +50,8 @@ def ambil_pesanan_belum_bayar(tab, percobaan: int = 3,
         except Exception as e:
             if tunggu_captcha and tunggu_captcha():
                 continue
-            if ke >= percobaan:
+            # Data log 2-11 Des: percobaan ke-3 untuk "tidak tertangkap" tidak pernah berhasil (0 dari 6).
+            if ke >= percobaan or (ke >= 2 and "tidak tertangkap" in str(e)):
                 raise
             print(f"[fu] gagal ambil daftar pesanan ({type(e).__name__}: {' '.join(str(e).split())[:200]}), "
                   f"percobaan {ke}/{percobaan}")

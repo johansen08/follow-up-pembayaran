@@ -23,6 +23,14 @@ lebih buruk. Pengamannya berlapis, dan semuanya condong ke **tidak mengirim** bi
    dan tepat sebelum mengetik, jadi crash setelah Enter pun tidak mengulang pengiriman.
 8. **Berhenti saat tidak pasti.** Enter ditekan tetapi pesan tidak terverifikasi: toko berhenti dan
    pesanan tidak dikirim ulang.
+9. **Enter yang belum pernah ditekan bukan "tidak pasti".** Hanya Enter yang mengirim. Bila pengetikan
+   gagal sebelum Enter (isi kotak, fokus, atau percakapan tidak sesuai; koneksi putus saat mengetik),
+   hasilnya `batal_sebelum_enter`: catatan `mencoba` dihapus (`LogKirim.hapus_percobaan`, hanya untuk
+   status `mencoba`), pesanan dicoba lagi pada run berikutnya, dan toko tidak berhenti kecuali
+   3 pesanan gagal beruntun. Berlaku untuk Shopee.
+10. **Penolakan tetap.** Nama pembeli di percakapan tidak cocok, atau chat diblokir/dibatasi: hasil
+    `ditolak_tetap`, dicatat di log dan tidak dicoba lagi tiap run (tidak dihitung gagal beruntun).
+    Tampil sebagai "Perlu dicek" di UI. Untuk mencoba lagi, hapus catatannya di `send_log.json`.
 
 ## Bila ragu, bot tidak mengirim
 
