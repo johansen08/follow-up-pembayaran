@@ -98,6 +98,9 @@ python main.py --platform shopee --toko USERNAME_TOKO --satu-tab --limit 3
   sama (dua tab hidup bersamaan). Metrik: `tab_siap` dan `umur_tab_siap` di baris order; `tab_siap` di jenis sendiri.
 - **Tanpa jeda tetap 2 dtk**: sesudah request daftar awal diterima, bot menunggu kartu pesanan pertama tampil
   (`_tunggu_daftar_terender`), bukan `sleep(2)`. Daftar kosong tetap menunggu sampai 2 dtk.
+- **Batas waktu per pesanan** (`batas_pesanan`, bawaan 120 dtk, 0 = mati): pesanan yang belum sampai ke titik
+  mengetik dalam waktu itu dihentikan dengan menutup tabnya (`belum_ketik`, dicoba lagi run berikutnya), tanpa
+  menyalakan ulang Chrome. Waktu menunggu captcha tidak dihitung. Berlaku juga untuk TikTok.
 - Sudah diuji baca-saja (6 pesanan, 1 toko): sekitar 4-5 detik per pesanan, hasil sama dengan tab baru.
   **Belum diuji pada pengiriman nyata.** Uji pertama: `--satu-tab --limit 3 --kirim` pada satu toko, lalu
   cek chat ketiga pembeli secara manual. Mematikan: hapus pengaturannya.

@@ -7,9 +7,11 @@ jalan per marketplace), jadi tanpa berkas ini program tidak berubah. Nilai yang 
 (dipakai nilai bawaan) dan dicatat di log, bukan membuat program gagal jalan.
 
 Urutan prioritas: argumen CLI (override_cli) > variabel lingkungan > data/performa.json > bawaan.
-  FU_JEDA_MIN, FU_JEDA_MAX, FU_PARALEL_TIKTOK, FU_PARALEL_SHOPEE, FU_SATU_TAB_SHOPEE, FU_TAB_SIAP_SHOPEE, FU_TAB_SIAP_TIKTOK
+  FU_JEDA_MIN, FU_JEDA_MAX, FU_PARALEL_TIKTOK, FU_PARALEL_SHOPEE, FU_SATU_TAB_SHOPEE, FU_TAB_SIAP_SHOPEE, FU_TAB_SIAP_TIKTOK, FU_BATAS_PESANAN
 
 `satu_tab_shopee` = pakai ulang satu tab daftar pesanan Shopee antar pesanan (bawaan mati).
+`batas_pesanan` = detik maksimum satu pesanan SEBELUM mengetik (bawaan 120; 0 = mati). Lewat dari itu tab pesanan
+ditutup, pesanan jadi belum_ketik (dicoba lagi run berikutnya) dan toko lanjut tanpa menyalakan ulang Chrome.
 `tab_siap_tiktok` = sama untuk TikTok: chat pesanan berikutnya dibuka dan riwayatnya ditunggu di dalam jeda;
 identitas, riwayat, dan 'pesan sudah ada' dibaca ulang saat tab dipakai (bawaan mati).
 `tab_siap_shopee` = tab pesanan berikutnya dimuat lebih dulu di dalam jeda lalu dipakai SEKALI (bawaan mati).
@@ -188,6 +190,14 @@ def ram_tersedia_mb() -> int | None:
         return None
 
 
+BATAS_PESANAN_BAWAAN = 120.0  # sebelum mengetik: 98% pesanan sukses lebih cepat (data 2-11 Des), lihat docs/rancangan_optimasi.md
+
+
+def batas_pesanan() -> float:
+    v = _nilai("batas_pesanan", "FU_BATAS_PESANAN", _berkas())
+    return BATAS_PESANAN_BAWAAN if v is None else v
+
+
 def satu_tab_ram_min_mb() -> float:
     v = _nilai("satu_tab_ram_min_mb", "FU_SATU_TAB_RAM_MIN_MB", _berkas())
     return RAM_MIN_BAWAAN_MB if v is None else v
@@ -198,4 +208,5 @@ def ringkasan() -> dict:
     lo, hi = jeda()
     return {"jeda_min": lo, "jeda_max": hi, "paralel_tiktok": paralel("tiktok"), "paralel_shopee": paralel("shopee"),
             "satu_tab_shopee": satu_tab_shopee(), "tab_siap_shopee": tab_siap_shopee(),
-            "tab_siap_tiktok": tab_siap_tiktok()}
+            "tab_siap_tiktok": tab_siap_tiktok(),
+            "batas_pesanan": batas_pesanan()}

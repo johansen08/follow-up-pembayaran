@@ -125,6 +125,25 @@ yang dipersingkat (1 dtk, bukan 3+2,5 dtk). Tab yang tidak terverifikasi ditutup
    hemat ~2 dtk x 838 pesanan = ~28 menit.
 
 ### Fase 3 - macet dan pengetikan
+**Status 11 Des 2026:**
+- **Butir 10 terpasang, aktif secara bawaan** (`batas_pesanan` = 120 dtk, 0 = mati; `FU_BATAS_PESANAN`;
+  `src/batas_pesanan.py`). Ambang dipilih dari data 2-11 Des (1.493 pesanan sukses): 90 dtk memotong 2,7% pesanan
+  sukses (40), 120 dtk 1,9% (29), 150 dtk 1,2% (18). Perkiraan net per 2 hari (hemat dikurangi biaya pesanan
+  sukses yang terpotong dan diulang, 24 macet dihitung 300 dtk, biaya menyalakan ulang Chrome belum dihitung):
+  90 dtk +47 menit, 120 dtk +35, 150 dtk +35, 180 dtk +26, 240 dtk +9. Dipilih 120: hampir sama untung dengan 90
+  tetapi memotong lebih sedikit pesanan yang sebenarnya sehat. Uji nyata baca-saja (batas dipaksa 6 dtk di Shopee
+  dan 4 dtk di TikTok): pesanan terpotong di 7-8 dtk dan 4-5 dtk, tidak diulang, Chrome tidak dinyalakan ulang,
+  toko lanjut ke pesanan berikutnya. Penjaga tidak pernah bertindak setelah titik tanpa jalan kembali.
+- **Butir 11 diuji dan TIDAK dipakai.** Pada toko `topikece2023` (3 pesanan, kirim diblokir di level browser,
+  Enter tidak pernah ditekan): `box.input` 0,06-0,15 dtk, `Input.insertText` 0,31-0,65 dtk (termasuk
+  mengosongkan dan fokus); isi persis sama dan kotak kosong lagi pada keduanya. Jadi `box.input` sudah
+  memasukkan teks sekaligus dan dugaan "satu per satu tombol" keliru. Fase `ketik` median 1,2 dtk; ekornya
+  (p99 58,8 dtk, maks 190 dtk, total 91 menit dari 1.499 pesanan) berasal dari halaman yang tidak responsif
+  saat kekurangan RAM, bukan dari cara mengisi. Skrip: `prototype/isi_kotak.py`.
+- **Butir 12 diputuskan: tidak ada perubahan kode.** Diagnosis tab lama (butir 1) belum punya data karena mode
+  satu tab dimatikan tepat saat diagnosis dipasang. Mode satu tab tetap ada, bawaan mati, dan tidak
+  direkomendasikan; gunakan `tab_siap_shopee`. Bila suatu saat dinyalakan untuk pengumpulan data, baca
+  `diag_tab_lama` di metrik sebelum memutuskan memperbaiki atau menghapusnya.
 10. **Batas waktu per pesanan** (mis. 90 dtk sebelum mengetik): penjaga menutup tab yang macet (membuat panggilan
     yang menggantung gagal) dan toko lanjut tanpa mematikan Chrome. Setelah mengetik tetap `tidak_pasti`.
     Penjaga 300 dtk tetap sebagai jaring pengaman terakhir. **Perkiraan**: kerugian per macet dari >= 300 dtk

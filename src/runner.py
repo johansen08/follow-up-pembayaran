@@ -12,7 +12,7 @@ from typing import Callable
 
 from DrissionPage import Chromium
 
-from . import chat, jendela, logs, metrik, performa
+from . import batas_pesanan, chat, jendela, logs, metrik, performa
 from .browser import opsi_browser, tunggu_port_bebas
 from .captcha import PESAN_MENYERAH, Pemantau
 from .config import BASE_URL, JEDA_MAX, JEDA_MIN, NAMA_MARKETPLACE
@@ -149,6 +149,10 @@ def _satu_sesi(toko: Toko, kirim: bool, limit: int, pesan: str,
     penjaga = jendela.PenjagaFokus(browser, lambda: not pemantau.tampil, fokus_user).__enter__()
     anti_macet = PenjagaMacet(browser, toko.nama,
                               ditunda=lambda: pemantau.tampil and not pemantau.menyerah).__enter__()
+    batas = performa.batas_pesanan()
+    penjaga_pesanan = batas_pesanan.BatasPesanan(
+        browser, toko.nama, batas, ditunda=lambda: pemantau.tampil and not pemantau.menyerah).__enter__() \
+        if batas > 0 else None
 
     def tahan_captcha() -> bool:
         return pemantau.tunggu_selesai(stop)
@@ -191,6 +195,8 @@ def _satu_sesi(toko: Toko, kirim: bool, limit: int, pesan: str,
     else:
         tahan_captcha()
     finally:
+        if penjaga_pesanan:
+            penjaga_pesanan.__exit__(None, None, None)
         penjaga.__exit__(None, None, None)
         pemantau.__exit__(None, None, None)
         anti_macet.detak()
@@ -231,7 +237,11 @@ def _dry_run(browser, target: list[dict], pesan: str,
             hasil, teks = "tanpa_link", "DILEWATI (tidak ada link chat)"
         else:
             metrik.mulai_order(oid, n, len(target))
-            hasil = obrolan.periksa_lewat_ui(browser, o, pesan, sebelum_tutup=sebelum_tutup)
+            batas_pesanan.mulai()
+            try:
+                hasil = obrolan.periksa_lewat_ui(browser, o, pesan, sebelum_tutup=sebelum_tutup)
+            finally:
+                batas_pesanan.selesai()
             metrik.selesai_order(hasil, mode="dry")
             teks = _KEPUTUSAN[hasil]
         ringkas[hasil] = ringkas.get(hasil, 0) + 1
@@ -312,7 +322,11 @@ def _kirim_semua(browser, target: list[dict], log: LogKirim, pesan: str,
         _emit(hook, t="proses", no=oid)
         captcha_awal = pemantau.jumlah_muncul if pemantau else 0
         metrik.mulai_order(oid, n, len(target))
-        hasil = obrolan.kirim_lewat_ui(browser, o, pesan, catat_mencoba, sebelum_tutup=tahan_captcha)
+        batas_pesanan.mulai()
+        try:
+            hasil = obrolan.kirim_lewat_ui(browser, o, pesan, catat_mencoba, sebelum_tutup=tahan_captcha)
+        finally:
+            batas_pesanan.selesai()
         kena_captcha = bool(pemantau) and (pemantau.tampil or pemantau.jumlah_muncul != captcha_awal)
         metrik.selesai_order(hasil, captcha=kena_captcha)
         print(f"[{n}/{len(target)}] {oid} {o['pembeli']}: {hasil.upper()}")

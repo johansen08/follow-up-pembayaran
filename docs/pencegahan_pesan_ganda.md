@@ -32,6 +32,12 @@ lebih buruk. Pengamannya berlapis, dan semuanya condong ke **tidak mengirim** bi
     `ditolak_tetap`, dicatat di log dan tidak dicoba lagi tiap run (tidak dihitung gagal beruntun).
     Tampil sebagai "Perlu dicek" di UI. Untuk mencoba lagi, hapus catatannya di `send_log.json`.
 
+11. **Batas waktu per pesanan hanya SEBELUM mengetik.** `batas_pesanan` (bawaan 120 dtk) menutup tab pesanan yang
+    macet; hasilnya `belum_ketik` dan tidak diulang pada pesanan itu. Penjaga mengambil keputusan dan
+    `titik_tanpa_balik()` dalam satu kunci: bila penjaga menang, pengetikan dibatalkan sebelum log `mencoba`
+    ditulis; bila titik itu lebih dulu, penjaga tidak pernah bertindak lagi. Setelah mengetik berlaku verifikasi
+    biasa (`tidak_pasti` bila ragu).
+
 ## Bila ragu, bot tidak mengirim
 
 Hasil `belum_ketik` (tidak dicatat, dicoba lagi pada run berikutnya) muncul bila:

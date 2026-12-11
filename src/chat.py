@@ -20,7 +20,7 @@ import re
 import time
 from typing import Callable
 
-from . import logs, metrik, performa
+from . import batas_pesanan, logs, metrik, performa
 from .browser import buka_tab, kunci_tab
 from .config import BASE_URL, INPUT_SELECTORS
 
@@ -287,10 +287,13 @@ def _tab_untuk(browser, pesanan: dict):
         browser._tab_siap = None
         if siap[0] == pesanan["order_id"]:
             metrik.tandai(tab_siap=True, umur_tab_siap=round(time.monotonic() - siap[2], 1))
+            batas_pesanan.pakai(siap[1])
             return siap[1], True
         _tutup_tab(siap[1], None)
     with metrik.fase("buka_tab"):
-        return buka_tab(browser, BASE_URL + pesanan["chat_link"]), False
+        tab = buka_tab(browser, BASE_URL + pesanan["chat_link"])
+    batas_pesanan.pakai(tab)
+    return tab, False
 
 
 def periksa_lewat_ui(browser, pesanan: dict, pesan: str, percobaan: int = 2,
@@ -310,6 +313,8 @@ def periksa_lewat_ui(browser, pesanan: dict, pesan: str, percobaan: int = 2,
             return SUDAH_ADA if ada else PERLU_KIRIM
         except Exception as e:
             metrik.tandai(error=_ringkas_error(e))
+            if batas_pesanan.lewat():  # tab ditutup penjaga: jangan diulang, pesanan dicoba lagi di run berikutnya
+                return BELUM_KETIK
             print(f"   ! error browser saat cek chat ({_ringkas_error(e)}), percobaan {ke}/{percobaan}")
             logs.galat(f"cek chat {pesanan['order_id']} percobaan {ke}/{percobaan}", e)
         finally:
@@ -335,6 +340,8 @@ def kirim_lewat_ui(browser, pesanan: dict, pesan: str, sebelum_ketik: Callable[[
             return _kirim_sekali(browser, pesanan, pesan, tandai, sebelum_tutup)
         except Exception as e:
             metrik.tandai(error=_ringkas_error(e), sudah_mengetik=bool(dicatat))
+            if not dicatat and batas_pesanan.lewat():  # tab ditutup penjaga sebelum mengetik: aman, jangan diulang
+                return BELUM_KETIK
             print(f"   ! error browser saat kirim ({_ringkas_error(e)})")
             logs.galat(f"kirim {pesanan['order_id']} percobaan {ke}/{percobaan} (sudah mengetik: {bool(dicatat)})", e)
             if dicatat:
@@ -363,6 +370,8 @@ def _kirim_sekali(browser, pesanan: dict, pesan: str, sebelum_ketik: Callable[[]
         alasan = identitas_cocok(baca_state(tab, oid), pesanan)  # cek terakhir: jangan mengetik di percakapan lain
         if alasan:
             print(f"   ! halaman berpindah ({alasan}), tidak dikirim")
+            return BELUM_KETIK
+        if not batas_pesanan.titik_tanpa_balik():  # melewati batas waktu: tab sedang ditutup penjaga
             return BELUM_KETIK
         sebelum_ketik()  # titik tanpa jalan kembali: mulai dari sini pesanan dianggap sudah dicoba
         with metrik.fase("ketik"):

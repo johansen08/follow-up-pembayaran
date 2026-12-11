@@ -27,7 +27,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable, NamedTuple
 from urllib.parse import parse_qs, urlparse
 
-from .. import logs, metrik, performa
+from .. import batas_pesanan, logs, metrik, performa
 from ..browser import kunci_tab
 from ..chat import (BATAL_SEBELUM_ENTER, BELUM_KETIK, DITOLAK_TETAP, PANJANG_KUNCI, PERLU_KIRIM, SUDAH_ADA,
                     SUDAH_DIHUBUNGI, TAK_LAYAK, TERKIRIM, TIDAK_PASTI, _ringkas_error, _tutup_tab)
@@ -613,8 +613,9 @@ def _ambil_tab(browser, pesanan: dict, hanya_baca: bool, satu_tab: bool) -> TabK
             _tab_lama_gagal(alasan, simpanan)  # diganti sebelum dipakai: murah, tidak menunggu batas waktu
         _tutup_tab(simpanan.tab, None)
         _buang_tab_siap(browser)
-    siap = _ambil_tab_siap(browser, hanya_baca)
-    return siap or TabKerja(*_buka(browser, hanya_baca), hanya_baca)
+    kerja = _ambil_tab_siap(browser, hanya_baca) or TabKerja(*_buka(browser, hanya_baca), hanya_baca)
+    batas_pesanan.pakai(kerja.tab)
+    return kerja
 
 
 def _lepas_tab(browser, kerja: TabKerja, pesanan: dict, simpan: bool,
@@ -655,6 +656,8 @@ def periksa_lewat_ui(browser, pesanan: dict, pesan: str, percobaan: int = 2,
             simpan = satu_tab and hasil in _HASIL_BERSIH and ram_cukup()  # RAM bisa turun selama pesanan ini
             return hasil
         except Ditolak as e:
+            if batas_pesanan.lewat():
+                return BELUM_KETIK
             if lama:
                 _tab_lama_gagal(str(e), kerja)
                 continue
@@ -662,6 +665,8 @@ def periksa_lewat_ui(browser, pesanan: dict, pesan: str, percobaan: int = 2,
             metrik.tandai(alasan_gagal=str(e), percobaan=ke)
             return DITOLAK_TETAP if isinstance(e, DitolakTetap) else BELUM_KETIK
         except Exception as e:
+            if batas_pesanan.lewat():  # tab ditutup penjaga: jangan diulang
+                return BELUM_KETIK
             if lama:
                 _tab_lama_gagal(_ringkas_error(e), kerja)
                 continue
@@ -707,12 +712,14 @@ def _coba_kirim(browser, pesanan: dict, pesan: str, sebelum_ketik: Callable[[], 
             lama = kerja.dipakai > 0
             hasil = _kirim(kerja.tab, kerja.sadap, pesanan, pesan.strip(), tandai, ditekan, sudah_dimuat=lama,
                            terverifikasi=kerja.terverifikasi)
-            if lama and hasil == BELUM_KETIK and not dicatat:
+            if lama and hasil == BELUM_KETIK and not dicatat and not batas_pesanan.lewat():
                 _tab_lama_gagal("kotak chat tidak siap", kerja)
                 continue
             simpan = satu_tab and hasil in _HASIL_BERSIH and ram_cukup()  # RAM bisa turun selama pesanan ini
             return hasil
         except Ditolak as e:
+            if not dicatat and batas_pesanan.lewat():
+                return BELUM_KETIK
             if lama and not dicatat:
                 _tab_lama_gagal(str(e), kerja)
                 continue
@@ -722,6 +729,8 @@ def _coba_kirim(browser, pesanan: dict, pesan: str, sebelum_ketik: Callable[[], 
                 return TIDAK_PASTI if ditekan else BATAL_SEBELUM_ENTER
             return DITOLAK_TETAP if isinstance(e, DitolakTetap) else BELUM_KETIK
         except Exception as e:
+            if not dicatat and batas_pesanan.lewat():  # tab ditutup penjaga sebelum mengetik: aman, jangan diulang
+                return BELUM_KETIK
             if lama and not dicatat:
                 _tab_lama_gagal(_ringkas_error(e), kerja)
                 continue
@@ -784,6 +793,8 @@ def _kirim(tab, sadap: Penyadap, pesanan: dict, pesan: str, sebelum_ketik: Calla
         return BELUM_KETIK
 
     sadap.bersihkan()
+    if not batas_pesanan.titik_tanpa_balik():  # melewati batas waktu: tab sedang ditutup penjaga
+        return BELUM_KETIK
     sebelum_ketik()  # titik tanpa jalan kembali: mulai dari sini pesanan dianggap sudah dicoba
     with metrik.fase("ketik"):
         box.input(pesan, clear=True)
