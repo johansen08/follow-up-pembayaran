@@ -11,6 +11,8 @@ Jenis catatan (`jenis`):
   toko_fase    fase di tingkat toko (buka_browser, ambil_pesanan, tutup_browser, ...)
   captcha      captcha muncul/hilang
   macet        penjaga macet mematikan Chrome
+  tab_siap     tab pesanan berikutnya selesai disiapkan di dalam jeda
+  tab_siap_dilewati  tab siap dinyalakan tetapi tidak jadi: alasan 'ram' (RAM bebas) atau 'gagal' (error)
   program      program mulai (menyimpan konfigurasi kinerja)
 
 Aturan keras: mencatat metrik TIDAK BOLEH membuat program gagal atau melambat berarti. Semua fungsi di sini
@@ -96,6 +98,10 @@ def atur_konteks(marketplace: str, toko: str) -> None:
 
 def konteks() -> dict:
     return getattr(_lokal, "konteks", None) or {}
+
+
+def tab_siap_dilewati(alasan: str, **data) -> None:
+    catat("tab_siap_dilewati", **konteks(), alasan=alasan, **data)
 
 
 # ------------------------------------------------------------------ fase tingkat toko

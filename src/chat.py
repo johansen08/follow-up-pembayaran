@@ -20,7 +20,7 @@ import re
 import time
 from typing import Callable
 
-from . import batas_pesanan, logs, metrik, performa
+from . import batas_pesanan, logs, macet, metrik, performa
 from .browser import buka_tab, kunci_tab
 from .config import BASE_URL, INPUT_SELECTORS
 
@@ -262,7 +262,10 @@ def siapkan_tab(browser, berikutnya: dict | None, hanya_baca: bool = False) -> N
     """Dipanggil runner di dalam jeda: buka chat pesanan berikutnya dan tunggu halaman serta riwayatnya selesai
     dimuat. Tidak mengetik apa pun. Tab dipakai SEKALI oleh pesanan itu (kirim/periksa) lalu ditutup. Hanya
     dipakai bila halaman terbukti identitasnya; gagal apa pun = ditutup, pesanan membuka tab sendiri."""
-    if not performa.tab_siap_tiktok() or not berikutnya or not berikutnya.get("chat_link") or not _ram_cukup():
+    if not performa.tab_siap_tiktok() or not berikutnya or not berikutnya.get("chat_link"):
+        return
+    if not _ram_cukup():
+        metrik.tab_siap_dilewati("ram", ram_mb=performa.ram_tersedia_mb())
         return
     _buang_tab_siap(browser)
     tab = None
@@ -277,6 +280,7 @@ def siapkan_tab(browser, berikutnya: dict | None, hanya_baca: bool = False) -> N
     except Exception as e:
         if tab:
             _tutup_tab(tab, None)
+        metrik.tab_siap_dilewati("gagal", error=_ringkas_error(e))
         logs.galat("menyiapkan tab chat TikTok di jeda", e)
 
 
@@ -378,6 +382,7 @@ def _kirim_sekali(browser, pesanan: dict, pesan: str, sebelum_ketik: Callable[[]
             box.input(pesan, clear=True)
             time.sleep(0.5)
             tab.actions.key_down("ENTER").key_up("ENTER")
+            macet.detak()  # sudah terkirim: jangan biarkan penjaga mematikan Chrome di tengah verifikasi
         with metrik.fase("verifikasi_kirim"):
             for _ in range(10):
                 time.sleep(1)

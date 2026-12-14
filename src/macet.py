@@ -19,6 +19,7 @@ from . import logs, metrik
 
 BATAS_MACET = 5 * 60  # detik tanpa kemajuan; satu pesanan yang paling lambat pun jauh di bawah ini
 INTERVAL = 5.0
+_lokal = threading.local()
 
 
 class Macet(RuntimeError):
@@ -44,12 +45,15 @@ class PenjagaMacet:
         self.macet = False
 
     def __enter__(self) -> "PenjagaMacet":
+        _lokal.penjaga = self
         self.detak()
         threading.Thread(target=self._loop, name="penjaga-macet", daemon=True).start()
         return self
 
     def __exit__(self, *exc) -> None:
         self._stop.set()
+        if getattr(_lokal, "penjaga", None) is self:
+            _lokal.penjaga = None
 
     def detak(self) -> None:
         self._terakhir = time.monotonic()
@@ -76,3 +80,10 @@ class PenjagaMacet:
         print(f"[fu] MACET: tidak ada kemajuan {self._batas:.0f} detik, Chrome bot dimatikan")
         self.detak()  # bila belum lepas juga, coba matikan lagi setelah satu periode penuh
         self._matikan(self._pid)
+
+
+def detak() -> None:
+    """Catat kemajuan pada penjaga thread ini; tanpa penjaga tidak melakukan apa pun. Dipanggil jalur kirim tepat
+    sesudah Enter supaya verifikasi selalu punya waktu penuh, walau pengetikannya sendiri sangat lambat."""
+    if p := getattr(_lokal, "penjaga", None):
+        p.detak()

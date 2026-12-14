@@ -27,7 +27,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable, NamedTuple
 from urllib.parse import parse_qs, urlparse
 
-from .. import batas_pesanan, logs, metrik, performa
+from .. import batas_pesanan, logs, macet, metrik, performa
 from ..browser import kunci_tab
 from ..chat import (BATAL_SEBELUM_ENTER, BELUM_KETIK, DITOLAK_TETAP, PANJANG_KUNCI, PERLU_KIRIM, SUDAH_ADA,
                     SUDAH_DIHUBUNGI, TAK_LAYAK, TERKIRIM, TIDAK_PASTI, _ringkas_error, _tutup_tab)
@@ -564,7 +564,10 @@ def siapkan_tab(browser, berikutnya: dict | None, hanya_baca: bool) -> None:
     """Dipanggil runner di dalam jeda: muat tab daftar pesanan lebih dulu untuk pesanan berikutnya.
     Tab ini dipakai SEKALI (tanpa keadaan yang terbawa) lalu ditutup. Gagal = diam-diam dilewati; pesanan
     berikutnya membuka tab sendiri seperti biasa."""
-    if not performa.tab_siap_shopee() or not ram_cukup():
+    if not performa.tab_siap_shopee():
+        return
+    if not ram_cukup():
+        metrik.tab_siap_dilewati("ram", ram_mb=performa.ram_tersedia_mb())
         return
     _buang_tab_siap(browser)
     try:
@@ -579,6 +582,7 @@ def siapkan_tab(browser, berikutnya: dict | None, hanya_baca: bool) -> None:
         metrik.catat("tab_siap", hanya_baca=hanya_baca, detik=round(time.monotonic() - mulai, 2))
     except Exception as e:
         _buang_tab_siap(browser)  # setengah siap = tidak dipakai; pesanan berikutnya membuka tab sendiri
+        metrik.tab_siap_dilewati("gagal", error=_ringkas_error(e))
         logs.galat("menyiapkan tab Shopee di jeda", e)
 
 
@@ -803,6 +807,7 @@ def _kirim(tab, sadap: Penyadap, pesanan: dict, pesan: str, sebelum_ketik: Calla
         if sesuai:
             ditekan.append(1)
             tab.actions.key_down("ENTER").key_up("ENTER")
+            macet.detak()  # sudah terkirim: jangan biarkan penjaga mematikan Chrome di tengah verifikasi
     if not sesuai:
         _kosongkan(box)
         print("   ! isi kotak ketik / fokus / percakapan tidak sesuai, Enter TIDAK ditekan")

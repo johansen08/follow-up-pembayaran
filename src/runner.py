@@ -322,6 +322,7 @@ def _kirim_semua(browser, target: list[dict], log: LogKirim, pesan: str,
         _emit(hook, t="proses", no=oid)
         captcha_awal = pemantau.jumlah_muncul if pemantau else 0
         metrik.mulai_order(oid, n, len(target))
+        metrik.tandai(ram_mb=performa.ram_tersedia_mb())  # untuk mencocokkan pesanan lambat dengan kurang RAM
         batas_pesanan.mulai()
         try:
             hasil = obrolan.kirim_lewat_ui(browser, o, pesan, catat_mencoba, sebelum_tutup=tahan_captcha)

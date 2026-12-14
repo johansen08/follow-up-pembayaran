@@ -139,6 +139,20 @@ def _bagian_marketplace(orders: list[dict], jeda: list[dict]) -> list[str]:
     return out
 
 
+def _bagian_tab_siap(baris: list[dict]) -> list[str]:
+    """Seberapa sering tab siap benar-benar terpakai, dan kenapa dilewati."""
+    lewat = Counter((d.get("marketplace", "?"), d.get("alasan", "?"))
+                    for d in baris if d.get("jenis") == "tab_siap_dilewati")
+    if not lewat:
+        return []
+    dipakai = Counter(d.get("marketplace", "?") for d in baris if d.get("jenis") == "order" and d.get("tab_siap"))
+    out = ["\n## TAB SIAP DILEWATI"]
+    for mp in sorted({mp for mp, _ in lewat}):
+        rinci = ", ".join(f"{alasan} {n}x" for (m, alasan), n in sorted(lewat.items()) if m == mp)
+        out.append(f"  {mp:<7} dilewati: {rinci} (terpakai {dipakai[mp]} pesanan)")
+    return out
+
+
 def _bagian_konfigurasi(baris: list[dict]) -> list[str]:
     peta = _konfig_untuk(baris)
     grup: dict[str, list[dict]] = defaultdict(list)
@@ -320,6 +334,7 @@ def laporan(baris: Iterable[dict] | None = None, folder_log: Path | None = None)
         out += _bagian_marketplace(orders, jeda)
         out += _bagian_biaya_gagal(orders, jeda)
         out += _bagian_mode_tab(orders)
+        out += _bagian_tab_siap(data)
         out += _bagian_konfigurasi(data)
         out += _bagian_anomali(orders)
         out += _bagian_gagal(orders)
