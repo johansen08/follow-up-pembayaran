@@ -19,7 +19,7 @@ from DrissionPage import Chromium
 
 from . import jendela, logs, runner
 from .browser import opsi_browser
-from .config import BASE_URL, LOCAL_PORT
+from .config import BASE_URL, LOCAL_PORT, NAMA_MARKETPLACE
 from .orders import ambil_pesanan_belum_bayar
 from .stores import Toko, periksa_identitas
 from .util import tulis_json
@@ -53,10 +53,10 @@ def ekspor_cookies(tab) -> list[dict]:
     return hasil
 
 
-def _port_terpakai() -> bool:
+def _port_terpakai(port: int) -> bool:
     with socket.socket() as s:
         s.settimeout(0.5)
-        return s.connect_ex(("127.0.0.1", LOCAL_PORT)) == 0
+        return s.connect_ex(("127.0.0.1", port)) == 0
 
 
 def _kerja_chrome(toko: Toko, lapor: Callable[[str, str], None], batal: threading.Event) -> str:
@@ -105,7 +105,7 @@ def _kerja_chrome(toko: Toko, lapor: Callable[[str, str], None], batal: threadin
 class LoginManager:
     """Satu login pada satu waktu. `kerja` bisa diganti saat uji."""
 
-    def __init__(self, kerja: Callable = _kerja_chrome, port_terpakai: Callable[[], bool] = _port_terpakai):
+    def __init__(self, kerja: Callable = _kerja_chrome, port_terpakai: Callable[[int], bool] = _port_terpakai):
         self._kerja, self._port_terpakai = kerja, port_terpakai
         self._lock = threading.Lock()
         self._batal = threading.Event()
@@ -124,8 +124,10 @@ class LoginManager:
             if self._state and self._state["status"] in ("menunggu", "memeriksa"):
                 raise RuntimeError(f"Login {self._state['nama']} sedang berlangsung")
             if run_aktif:
-                raise RuntimeError("Proses kirim sedang berjalan, tunggu selesai dulu")
-            if self._port_terpakai():
+                raise RuntimeError(f"Proses kirim {NAMA_MARKETPLACE[toko.platform]} sedang berjalan, "
+                                   "tunggu selesai dulu")
+            # Shopee login di port akunnya sendiri, TikTok di port slot 0
+            if self._port_terpakai(toko.port if toko.platform == "shopee" else LOCAL_PORT):
                 raise RuntimeError("Browser bot lain sedang berjalan (port dipakai), tutup dulu")
             self._batal = threading.Event()
             self._state = {"slug": toko.slug, "nama": toko.nama, "status": "menunggu",

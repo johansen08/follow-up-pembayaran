@@ -62,10 +62,11 @@ class RunManager:
             "jalur": jalur,
         }
 
-    def aktif(self) -> bool:
-        """True bila ada marketplace mana pun yang sedang berjalan."""
+    def aktif(self, platform: str | None = None) -> bool:
+        """True bila `platform` sedang berjalan; tanpa `platform`, bila ada marketplace mana pun."""
         with self._lock:
-            return bool(self._state) and any(j["active"] for j in self._state["jalur"].values())
+            return bool(self._state) and any(j["active"] for pf, j in self._state["jalur"].items()
+                                             if platform in (None, pf))
 
     # ---- kontrol ----
     def mulai(self, daftar: list[Toko], pesan_untuk: Callable[[Toko], str]) -> None:

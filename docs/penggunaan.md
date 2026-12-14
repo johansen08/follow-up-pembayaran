@@ -70,7 +70,7 @@ TikTok dan Shopee bisa berjalan paralel, masing-masing dengan satu browser bot (
 - Captcha hanya menahan marketplace yang terkena. Pop-up menyebut nama toko dan marketplacenya.
   Bila keduanya terkena, selesaikan keduanya; jendela yang satu terlihat setelah yang lain beres.
 - Di konsol dan `data/log/fu-<tanggal>.log`, baris proses diberi awalan `[tiktok]` atau `[shopee]`.
-- Login toko tetap hanya bisa saat tidak ada proses kirim yang berjalan.
+- Login toko bisa selama marketplace toko itu tidak sedang mengirim.
 
 Server yang sudah berjalan harus ditutup lalu dibuka lagi setelah aplikasi diperbarui.
 

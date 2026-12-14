@@ -21,8 +21,9 @@ Chrome (termasuk captcha dan OTP); cookies diambil otomatis setelahnya.
 ## Pengaman
 
 - Akun salah (milik toko lain) **ditolak** dan cookies lama **tidak ditimpa**.
-- Satu login pada satu waktu. Login ditolak saat proses kirim berjalan, dan kirim ditolak
-  saat login berlangsung (keduanya memakai port Chrome bot yang sama).
+- Satu login pada satu waktu. Login ditolak hanya saat proses kirim **marketplace yang sama**
+  berjalan (login toko TikTok tetap bisa selama Shopee mengirim, dan sebaliknya). Selama login
+  berlangsung, semua kirim ditolak.
 - Batas waktu 10 menit. Tombol **Batalkan login** menutup Chrome.
 - Esc atau klik di luar dialog hanya menyembunyikannya; login tetap berjalan.
 
@@ -31,7 +32,7 @@ Chrome (termasuk captcha dan OTP); cookies diambil otomatis setelahnya.
 | Pesan | Arti |
 |---|---|
 | Login X sedang berlangsung | Selesaikan atau batalkan login yang aktif |
-| Proses kirim sedang berjalan | Tunggu run selesai |
+| Proses kirim TikTok/Shopee sedang berjalan | Tunggu run marketplace itu selesai |
 | Browser bot lain sedang berjalan (port dipakai) | Tutup Chrome bot yang tersisa |
 | ...ternyata milik toko 'Y' | Anda login ke akun toko lain |
 | Waktu login habis (10 menit) | Ulangi login |

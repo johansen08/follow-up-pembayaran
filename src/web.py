@@ -132,8 +132,9 @@ def api(metode: str, path: str, body: dict) -> tuple[int, dict]:
                 t.simpan_pesan(teks)
         return 200, {"ok": True}
     if metode == "POST" and m and m.group(2) == "login":
-        try:
-            LOGIN.mulai(_toko(m.group(1)), run_aktif=MANAGER.aktif())
+        t = _toko(m.group(1))
+        try:  # hanya run di marketplace toko ini yang menahan login: browser & port-nya terpisah
+            LOGIN.mulai(t, run_aktif=MANAGER.aktif(t.platform))
         except RuntimeError as e:
             raise Galat(409, str(e))
         return 200, {"ok": True}
@@ -167,7 +168,7 @@ def api(metode: str, path: str, body: dict) -> tuple[int, dict]:
             raise Galat(400, "Pilih inisial dulu")
         for t in daftar:
             _pesan_valid(t.pesan())
-        if LOGIN.aktif():  # login & bot memakai port Chrome yang sama
+        if LOGIN.aktif():  # login bisa memakai port Chrome bot: semua run menunggu
             raise Galat(409, "Login toko sedang berlangsung, selesaikan dulu")
         try:
             MANAGER.mulai(daftar, lambda t: render_pesan(t, aktif))
