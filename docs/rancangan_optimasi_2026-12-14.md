@@ -55,6 +55,11 @@ mode kirim. Berlaku setelah program dijalankan ulang.
 Lolos: seluruh tes lulus; tes baru membuktikan penjaga tidak memotong verifikasi.
 
 ### Tahap 2 - tab siap Shopee (manfaat terbesar)
+**Status 14 Des 2026 10:06:** uji kirim 3 pesanan di `alialiastore` terkirim semua. Pesanan ke-2 dan ke-3 memakai
+tab siap: 7,5 dan 10,6 dtk (pesanan ke-1 tanpa tab siap 27,4 dtk). Menyiapkan tab 17,4-21,1 dtk, sehingga jeda
+memanjang 2,8-5,9 dtk. RAM bebas 2,6-3,0 GB, satu toko saja. Ketiga chat dicek pengguna: benar.
+**`tab_siap_shopee` diaktifkan** di `data/performa.json`; kriteria lolos dinilai dari run penuh berikutnya.
+
 1. `--kirim --limit 3 --tab-siap` pada satu toko, cek chatnya tidak ganda.
 2. Bila aman, `"tab_siap_shopee": true` di `data/performa.json`.
 
