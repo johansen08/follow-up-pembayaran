@@ -31,6 +31,13 @@ lebih buruk. Pengamannya berlapis, dan semuanya condong ke **tidak mengirim** bi
 10. **Penolakan tetap.** Nama pembeli di percakapan tidak cocok, atau chat diblokir/dibatasi: hasil
     `ditolak_tetap`, dicatat di log dan tidak dicoba lagi tiap run (tidak dihitung gagal beruntun).
     Tampil sebagai "Perlu dicek" di UI. Untuk mencoba lagi, hapus catatannya di `send_log.json`.
+12. **Gagal dicek berulang dibekukan.** Pesanan yang hasilnya `belum_ketik` (kotak chat tidak ditemukan) dihitung
+    di `gagal_chat.json` (satu berkas per toko, di samping `send_log.json`). Gagal ke-3 lintas run: dicatat
+    `ditolak_tetap` (tampil "Perlu dicek"; hapus catatannya di `send_log.json` untuk mencoba lagi). Alasannya data
+    1-18 Des: 13 pesanan gagal >= 2x dan tak satu pun akhirnya terkirim, padahal tiap percobaan ~45 dtk dan tiga
+    kegagalan beruntun menghentikan toko. Pesanan yang pernah gagal juga **dikerjakan paling akhir**, jadi
+    pesanan baru tidak ikut tertahan. Berkas `gagal_chat.json` tidak mengubah arti log kirim: pesanan di dalamnya
+    tetap boleh dicoba. Berkas rusak diabaikan (dianggap kosong). Hitungan dihapus saat pesanan terkirim.
 
 11. **Batas waktu per pesanan hanya SEBELUM mengetik.** `batas_pesanan` (bawaan 120 dtk) menutup tab pesanan yang
     macet; hasilnya `belum_ketik` dan tidak diulang pada pesanan itu. Penjaga mengambil keputusan dan

@@ -24,6 +24,22 @@ _FETCH_JS = (
 )
 
 
+class SesiHabis(RuntimeError):
+    """Halaman pesanan tidak termuat karena sesi login toko sudah habis (dialihkan ke halaman masuk).
+    Mengulang tidak ada gunanya: perlu login ulang oleh pengguna."""
+
+
+_PENANDA_LOGIN = ("login", "passport", "signin", "sign-in", "account/")
+
+
+def _halaman_login(tab) -> bool:
+    try:
+        url = str(tab.url or "").lower()
+    except Exception:
+        return False
+    return any(p in url.split("?")[0] for p in _PENANDA_LOGIN)
+
+
 def _ringkas(obj, batas: int = 300) -> str:
     try:
         teks = json.dumps(obj, ensure_ascii=False)
@@ -48,6 +64,8 @@ def ambil_pesanan_belum_bayar(tab, percobaan: int = 3,
         try:
             return _ambil(tab)
         except Exception as e:
+            if isinstance(e, SesiHabis):
+                raise
             if tunggu_captcha and tunggu_captcha():
                 continue
             # Data log 2-11 Des: percobaan ke-3 untuk "tidak tertangkap" tidak pernah berhasil (0 dari 6).
@@ -68,6 +86,8 @@ def _ambil(tab) -> tuple[str, list[dict]]:
     paket = tab.listen.wait(timeout=30)
     tab.listen.stop()
     if not paket:
+        if _halaman_login(tab):
+            raise SesiHabis("sesi login TikTok habis (dialihkan ke halaman masuk) - klik Login pada kartu toko")
         raise RuntimeError("request order/list tidak tertangkap - cek login/cookies")
 
     url = paket.url
