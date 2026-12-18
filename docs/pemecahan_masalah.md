@@ -9,7 +9,9 @@
 | Output: "percakapan yang tampil bukan milik pembeli ..." | Halaman masih menampilkan percakapan lain; bot sengaja tidak mengirim | Tidak perlu tindakan; dicoba lagi pada run berikutnya |
 | Output: "riwayat lama belum termuat penuh" | Riwayat chat panjang | Kirim manual untuk pesanan itu atau abaikan |
 | Pesanan berstatus **Perlu dicek** | Pengiriman tidak terverifikasi | Cek chat pesanan itu manual. Lihat [log_pengiriman.md](log_pengiriman.md) |
-| "request order/list tidak tertangkap - cek login/cookies" | Cookies kedaluwarsa | Klik **⟳ Login ulang** pada kartu toko |
+| "sesi login TikTok habis (dialihkan ke halaman masuk) - klik Login pada kartu toko" | Sesi login toko kedaluwarsa; halaman pesanan dialihkan ke halaman masuk. Tidak diulang karena pasti gagal lagi | Klik **⟳ Login ulang** pada kartu toko, lalu jalankan toko itu lagi |
+| "request order/list tidak tertangkap - cek login/cookies" | Cookies kedaluwarsa (halaman tidak sedang di halaman masuk) atau jaringan lambat | Klik **⟳ Login ulang** pada kartu toko. Kartu toko tetap tampil "siap" walau sesi sudah habis; hanya kegagalan ini yang menandakannya |
+| Pesanan **Perlu dicek** dan di `--laporan-error` tertulis "GAGAL DICEK" | Chat pembeli itu berkali-kali tidak punya kotak input (akun pembeli tidak aktif/chat dibatasi) | Setelah gagal ke-3 pesanan dibekukan sebagai `ditolak_tetap`. Cek chat manual; hapus catatannya di `send_log.json` bila ingin dicoba lagi ([pencegahan_pesan_ganda.md](pencegahan_pesan_ganda.md) butir 12) |
 | "seller_id ... ternyata milik toko ..." | Cookies atau login ke akun toko lain | Login ulang dengan akun yang benar; hapus `store.json` hanya bila memang disengaja |
 | Login ditolak: "port dipakai" | Chrome bot lain masih berjalan | Tutup jendela Chrome bot yang tersisa |
 | Server gagal dibuka karena port 8765 sudah dipakai | Server web yang lama masih berjalan | Tutup jendela `.bat` yang lama |

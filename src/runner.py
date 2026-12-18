@@ -59,6 +59,9 @@ def _buka_browser(toko: Toko) -> Chromium:
 
 
 MAKS_GAGAL_BERUNTUN = 3
+# Pesanan yang gagal dicek (kotak chat tidak ketemu) sebanyak ini lintas run dibekukan sebagai ditolak_tetap.
+# Data metrik 1-18 Des: 13 pesanan gagal >= 2x dan tak satu pun akhirnya terkirim; tiap percobaan ~45 dtk.
+MAKS_GAGAL_PER_PESANAN = 3
 MAKS_ULANG = 2  # berapa kali satu toko diulang dengan Chrome baru setelah macet
 
 Hook = Callable[[dict], None]
@@ -171,6 +174,7 @@ def _satu_sesi(toko: Toko, kirim: bool, limit: int, pesan: str,
                 _rekonsiliasi(browser, belum, log, pesan, stop, tahan_captcha, anti_macet.detak, obrolan)
         # abaikan_log (hanya uji baca/benchmark, tak pernah dengan kirim): semua pesanan jadi bahan cek baca-saja
         target = list(belum) if abaikan_log else [o for o in belum if o["order_id"] not in log]
+        target = log.urutkan_gagal_belakang(target)
         print(f"[fu] belum bayar: {len(belum)} | sudah di-FU (log): {len(belum) - len(target)} | target: {len(target)}")
         if limit:
             target = target[:limit]
@@ -333,9 +337,23 @@ def _kirim_semua(browser, target: list[dict], log: LogKirim, pesan: str,
         print(f"[{n}/{len(target)}] {oid} {o['pembeli']}: {hasil.upper()}")
         if hasil == chat.BELUM_KETIK:
             cek_macet()  # belum ada yang diketik: pesanan ini dicoba lagi di sesi baru
+            if not kena_captcha and not (stop and stop.is_set()):
+                gagal_ke = log.catat_gagal(oid)
+                if gagal_ke >= MAKS_GAGAL_PER_PESANAN:  # alasannya hampir pasti sama lagi: berhenti membuang waktu
+                    log.catat(oid, "ditolak_tetap", o["pembeli"])
+                    log.hapus_gagal(oid)
+                    print(f"[fu] {oid} gagal dicek {gagal_ke}x berturut-turut lintas run: dicatat 'ditolak_tetap'. "
+                          "Cek chat pembeli secara manual; hapus catatannya di send_log.json bila ingin dicoba lagi.")
+                    _emit(hook, t="hasil", no=oid, status="perlu_dicek")
+                    gagal_beruntun += 1
+                    if gagal_beruntun >= MAKS_GAGAL_BERUNTUN:
+                        berhenti = "Kotak chat tidak ditemukan/tidak bisa diklik, coba lagi atau cek selector"
+                        break
+                    continue
 
         if hasil == chat.TERKIRIM:
             log.ubah_status(oid, "terkirim")
+            log.hapus_gagal(oid)
             terkirim += 1
             gagal_beruntun = 0
             _emit(hook, t="hasil", no=oid, status="terkirim")

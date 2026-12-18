@@ -42,7 +42,9 @@ def profil_terkunci(profile_dir: Path) -> bool:
         return True
 
 
-BATAS_TUNGGU_BEBAS = 20.0  # detik
+# 18 Des: sesudah Kimmioshop menutup Chrome akun2, profil itu masih terkunci sekitar 40 dtk; batas 20 dtk membuat
+# dua toko berikutnya (lollysweet, Topikece) gagal dibuka dan terlewat satu run penuh.
+BATAS_TUNGGU_BEBAS = 60.0  # detik
 
 
 def pastikan_bebas(toko: TokoShopee, batas: float = BATAS_TUNGGU_BEBAS, tidur=time.sleep,

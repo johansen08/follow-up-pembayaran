@@ -27,6 +27,7 @@ _ATURAN = [
     (r"sudah mengetik: True", "kirim: error SESUDAH mengetik (cek tidak_pasti)"),
     (r"tidak ada kemajuan", "penjaga macet 300 dtk: Chrome dimatikan"),
     (r"melewati .* dtk sebelum mengetik", "batas waktu per pesanan: tab ditutup"),
+    (r"sesi login TikTok habis", "sesi login TikTok habis (perlu login ulang)"),
     (r"ambil daftar pesanan.*tidak tertangkap", "daftar pesanan: request tidak tertangkap"),
     (r"ambil daftar pesanan.*order/list gagal", "daftar pesanan: server menolak (order/list gagal)"),
     (r"ambil daftar pesanan.*(?i:timeout)", "daftar pesanan: timeout"),
@@ -36,6 +37,7 @@ _ATURAN = [
     (r"^(kirim|cek chat)", "kirim/cek chat: lainnya"),
     (r"menyiapkan tab", "tab siap gagal disiapkan"),
     (r"persiapan di dalam jeda", "persiapan di dalam jeda gagal"),
+    (r"berhenti:.*Kotak chat tidak ditemukan", "toko berhenti: pesanan gagal beruntun (kotak chat tidak ditemukan)"),
     (r"berhenti:", "toko berhenti"),
     (r"ANOMALI kecepatan", "anomali kecepatan (rincian: --laporan-metrik)"),
     (r"toko .*Chrome akun", "toko dihentikan: Chrome akun Shopee dipakai/bermasalah"),
@@ -104,6 +106,21 @@ def pesanan_perlu_dicek(daftar_toko: list | None = None) -> dict[str, list[tuple
     return {k: sorted(v, key=lambda x: x[2]) for k, v in hasil.items()}
 
 
+def pesanan_gagal_cek(daftar_toko: list | None = None) -> list[tuple[str, str, int]]:
+    """[(toko, nomor pesanan, jumlah gagal)] pesanan yang gagal dicek tetapi belum dibekukan (gagal_chat.json)."""
+    hasil = []
+    for toko in daftar_toko if daftar_toko is not None else _daftar_toko():
+        try:
+            d = json.loads(Path(toko.log_file).with_name("gagal_chat.json").read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        for oid, v in (d.items() if isinstance(d, dict) else []):
+            n = v.get("n") if isinstance(v, dict) else None
+            if isinstance(n, int) and n > 0:
+                hasil.append((getattr(toko, "nama", "?"), oid, n))
+    return sorted(hasil, key=lambda x: (-x[2], x[0], x[1]))
+
+
 def biaya_fallback(metrik_baris: list[dict]) -> str:
     orders = [d for d in metrik_baris if d.get("jenis") == "order" and d.get("mode", "kirim") == "kirim"
               and isinstance(d.get("durasi"), (int, float))]
@@ -153,6 +170,10 @@ def laporan(hari: int = 7, entri: list[dict] | None = None, daftar_toko: list | 
         out += [f"  {w[:16]}  {toko}  {oid}" for toko, oid, w in daftar[:30]] or ["  tidak ada"]
         if len(daftar) > 30:
             out.append(f"  ... dan {len(daftar) - 30} lagi")
+    gagal = pesanan_gagal_cek(daftar_toko)
+    out.append(f"\n## GAGAL DICEK, MENUJU DIBEKUKAN (kotak chat tidak ditemukan; dibekukan sebagai ditolak_tetap "
+               f"pada gagal ke-3): {len(gagal)}")
+    out += [f"  {n}x  {toko}  {oid}" for toko, oid, n in gagal[:30]] or ["  tidak ada"]
     out.append("\n## BIAYA FALLBACK TAB LAMA")
     out.append(biaya_fallback(baca_metrik() if metrik_baris is None else metrik_baris))
     return "\n".join(out)

@@ -176,7 +176,7 @@ pasti, lihat [pencegahan_pesan_ganda.md](pencegahan_pesan_ganda.md)):
 
 | Pesan | Arti dan solusi |
 |---|---|
-| Chrome akun Shopee 'x' sedang dipakai program lain | Tutup balas ulasan / login akun itu, lalu ulangi |
+| Chrome akun Shopee 'x' sedang dipakai program lain | Tutup balas ulasan / login akun itu, lalu ulangi. Sesudah toko sebelumnya (satu akun) menutup Chrome, profil bisa masih terkunci sampai ~40 dtk; program menunggu sampai 60 dtk sebelum menyimpulkan dipakai program lain |
 | Sesi Shopee habis | Klik **Login** pada kartu toko |
 | Gagal masuk toko 'X' | Cek `name` dan username toko di `config.json` |
 | shop_id sesi != yang tersimpan | Nama toko di config menunjuk toko lain. Hapus `store.json` hanya bila disengaja |

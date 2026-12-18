@@ -193,3 +193,22 @@ penuh"), dikelompokkan di bagian *PENYEBAB GAGAL* laporan. Nama pembeli **tidak 
 - Seluruh 211 tes lama tetap lulus tanpa diubah. Metrik tes diarahkan ke berkas sementara agar tidak
   mencemari `data/log/metrik.jsonl` (lihat `tests/__init__.py`).
 - Live baca-saja pada akun nyata: TikTok N=1/2/3/4 dan Shopee N=1/2, tanpa satu pun pesan terkirim.
+
+## 10. Tinjauan log 18 Des 2026
+
+Sumber: `--laporan-error`, `--laporan-metrik`, `fu-2026-12-18.log`. Run kirim 07:25-08:39 (227 pesan terkirim) lalu
+run ulang 08:47-08:57.
+
+| Temuan | Bukti | Tindakan |
+|---|---|---|
+| Pesanan yang gagal dicek (`belum_ketik`, kotak chat tidak ditemukan) diulang tiap run dan menghentikan toko | 13 pesanan gagal >= 2x sejak 1 Des, **0 yang akhirnya terkirim**; ~45 dtk per percobaan. OLIOLIO.ID berhenti 2x dan satu pesanan baru (khu3wc88lj) tidak pernah tercoba karena tiga pesanan bermasalah di depannya | Hitungan `gagal_chat.json`; gagal ke-3 dibekukan `ditolak_tetap`; pesanan bermasalah dikerjakan paling akhir (pencegahan_pesan_ganda.md butir 12) |
+| Sesi login TikTok habis tampil sebagai galat umum | YARRA STORE: `request order/list tidak tertangkap` 2x (07:37, 07:42), kartu toko tetap "siap" | Dikenali bila halaman dialihkan ke halaman masuk (`SesiHabis`), pesan jelas, tanpa percobaan ulang |
+| Profil Shopee masih terkunci setelah toko sebelumnya menutup Chrome | Dry run 09:11: lollysweet dan Topikece gagal dibuka setelah menunggu 20 dtk; profil bebas ~40 dtk setelah Chrome ditutup | `BATAS_TUNGGU_BEBAS` 20 -> 60 dtk |
+| Tab siap Shopee 2x lebih cepat tetapi sering ditunda karena RAM | Median terkirim: tab siap 15-16 dtk vs tab baru 33-47 dtk; ditunda karena RAM 109x (52 pada 15 Des, 30 pada 18 Des). Saat dry run dua marketplace bersamaan, RAM bebas hanya 455-818 MB (TikTok juga ditunda) | **Tidak diubah**: `satu_tab_ram_min_mb` tetap 1700. Sampel pesanan tab siap pada RAM < 1700 MB hanya 17 (tanpa macet), terlalu sedikit untuk menurunkan pengaman ketika RAM bebas bisa jatuh di bawah 500 MB. Cara aman mempercepat: tutup aplikasi lain yang berat selama run |
+| Laporan error mencampur penyebab | "toko berhenti" 102 entri, satu kategori | Kategori baru: sesi login habis, gagal beruntun (kotak chat), dan bagian "GAGAL DICEK" |
+
+Belum dikerjakan (butuh uji kirim terkendali, keputusan pemilik toko): `tab_siap_tiktok` (perkiraan hemat 8-10 dtk dari
+21 dtk per pesanan TikTok). Pada dry run 18 Des opsi itu aktif tetapi seluruh pra-muat ditunda pengaman RAM
+(`tab_siap_dilewati ram`), jadi jalur pra-muat TikTok belum teruji di Chrome asli. Ujinya: jalankan satu marketplace
+saja agar RAM longgar, `FU_TAB_SIAP_TIKTOK=1 python main.py --toko NAMA --limit 3 --kirim`, cek chat manual,
+pastikan tanpa `tidak_pasti`.

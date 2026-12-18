@@ -6,7 +6,7 @@ import json
 from datetime import datetime
 
 from .stores import Toko
-from .util import ganti_berkas
+from .util import baca_json, ganti_berkas, tulis_json
 
 
 class LogKirim:
@@ -50,6 +50,39 @@ class LogKirim:
     def ubah_status(self, order_id: str, status: str) -> None:
         self._data[order_id]["status"] = status
         self._simpan()
+
+    # --- hitungan gagal-cek (BELUM_KETIK) per pesanan, lintas run. Berkas terpisah dari log kirim: ADA di
+    # send_log = jangan kirim lagi, sedangkan pesanan yang gagal dicek justru harus tetap boleh dicoba.
+    @property
+    def _berkas_gagal(self):
+        return self._file.with_name("gagal_chat.json")
+
+    def _baca_gagal(self) -> dict:
+        d = baca_json(self._berkas_gagal, {})
+        return d if isinstance(d, dict) else {}
+
+    def jumlah_gagal(self, order_id: str) -> int:
+        n = self._baca_gagal().get(order_id, {}).get("n", 0)
+        return n if isinstance(n, int) else 0
+
+    def catat_gagal(self, order_id: str) -> int:
+        """Tambah hitungan gagal-cek pesanan ini; return hitungan baru."""
+        d = self._baca_gagal()
+        n = self.jumlah_gagal(order_id) + 1
+        d[order_id] = {"n": n, "waktu": datetime.now().isoformat(timespec="seconds")}
+        tulis_json(self._berkas_gagal, d)
+        return n
+
+    def hapus_gagal(self, order_id: str) -> None:
+        d = self._baca_gagal()
+        if d.pop(order_id, None) is not None:
+            tulis_json(self._berkas_gagal, d)
+
+    def urutkan_gagal_belakang(self, target: list[dict]) -> list[dict]:
+        """Pesanan yang pernah gagal dicek dikerjakan terakhir (urutan lain tetap): pesanan baru tidak
+        ikut tertahan oleh pesanan bermasalah yang memicu berhenti-setelah-gagal-beruntun."""
+        d = self._baca_gagal()
+        return sorted(target, key=lambda o: bool(d.get(o["order_id"])))
 
     def _simpan(self) -> None:
         tmp = self._file.with_suffix(".tmp")
