@@ -17,10 +17,15 @@ BODY_PENDING = {
     "pagination_type": 0,
 }
 
+# Tanpa batas waktu, fetch yang ditahan TikTok (menunggu verifikasi/captcha, atau tidak dijawab) membuat
+# run menggantung sampai penjaga macet mematikan Chrome (300 dtk, 3x per toko). Dengan AbortController
+# permintaan gagal cepat sebagai galat biasa dan ikut jalur ulang/tunggu captcha.
+BATAS_FETCH_MS = 45_000
 _FETCH_JS = (
-    "return fetch(arguments[0],{method:'POST',credentials:'include',"
+    "const ac=new AbortController();const t=setTimeout(()=>ac.abort()," + str(BATAS_FETCH_MS) + ");"
+    "return fetch(arguments[0],{method:'POST',credentials:'include',signal:ac.signal,"
     "headers:{'content-type':'application/json','x-tt-oec-region':'ID'},"
-    "body:arguments[1]}).then(r=>r.json())"
+    "body:arguments[1]}).then(r=>r.json()).finally(()=>clearTimeout(t))"
 )
 
 
@@ -100,7 +105,7 @@ def _ambil(tab) -> tuple[str, list[dict]]:
     orders, offset = [], 0
     while True:
         body.update({"offset": offset, "count": PAGE_SIZE})
-        data = tab.run_js(_FETCH_JS, url, json.dumps(body))
+        data = tab.run_js(_FETCH_JS, url, json.dumps(body), timeout=BATAS_FETCH_MS / 1000 + 15)
         if not isinstance(data, dict):
             raise RuntimeError(f"order/list gagal: respons bukan JSON objek ({_ringkas(data)})")
         if data.get("code") != 0:
