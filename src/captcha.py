@@ -38,14 +38,23 @@ PESAN_MENYERAH = f"Captcha belum diselesaikan dalam {MAKS_TUNGGU // 60} menit, j
 _PROBE = 0
 
 
+def _nyata_terlihat(e) -> bool:
+    """Tampil DAN berukuran nyata: wadah captcha kosong (tinggi 0) sisa captcha yang sudah selesai
+    tetap "displayed" menurut DrissionPage, dan tidak boleh menahan jendela di layar user."""
+    if not e.states.is_displayed:
+        return False
+    lebar, tinggi = e.rect.size
+    return lebar > 1 and tinggi > 1
+
+
 def _terlihat_di_tab(tab) -> bool:
     try:
         for e in tab.eles(CAPTCHA_SELECTOR, timeout=_PROBE):
-            if e.states.is_displayed:
+            if _nyata_terlihat(e):
                 return True
         for iframe in tab.eles("xpath://iframe", timeout=_PROBE):
             try:
-                if any(e.states.is_displayed for e in iframe.eles(CAPTCHA_SELECTOR, timeout=_PROBE)):
+                if any(_nyata_terlihat(e) for e in iframe.eles(CAPTCHA_SELECTOR, timeout=_PROBE)):
                     return True
             except Exception:
                 pass
