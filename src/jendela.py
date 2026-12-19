@@ -165,6 +165,16 @@ def _selalu_di_atas(hwnd, ya: bool) -> None:
                          _SWP_TANPA_UBAH | _SWP_TANPA_AKTIFKAN)
 
 
+def nyasar_di_layar(browser) -> bool:
+    """True bila ada jendela Chrome bot yang terlihat (tidak ter-minimize) di layar user."""
+    if not _user32:
+        return False
+    try:
+        return any(not _user32.IsIconic(h) and not di_luar_layar(h) for h in _jendela_chrome(browser.process_id))
+    except Exception:
+        return False
+
+
 def pastikan_tampil(browser) -> None:
     """Selama captcha belum selesai: jendela yang ter-minimize dipulihkan lagi."""
     if not _user32:
@@ -197,6 +207,26 @@ def _terapkan(tab, langkah: list[dict], cocok: Callable[[dict], bool]) -> None:
     raise RuntimeError(f"posisi jendela tidak berubah sesuai perintah: {akhir}")
 
 
+_SW_RESTORE = 9
+_SWP_TANPA_UKURAN, _SWP_TANPA_Z = 0x0001, 0x0004
+
+
+def _sembunyikan_win32(browser) -> bool:
+    """Cadangan tanpa CDP: pulihkan (bila maximized/minimized) lalu geser jendela jauh ke kanan layar."""
+    if not _user32:
+        return False
+    try:
+        daftar = _jendela_chrome(browser.process_id)
+        for hwnd in daftar:
+            _selalu_di_atas(hwnd, False)
+            _user32.ShowWindow(hwnd, _SW_RESTORE)
+            _user32.SetWindowPos(hwnd, None, KIRI_SEMBUNYI, ATAS_SEMBUNYI, LEBAR, TINGGI, _SWP_TANPA_Z)
+        return bool(daftar) and all(di_luar_layar(h) for h in daftar)
+    except Exception as e:
+        logs.galat("menyembunyikan jendela Chrome lewat Windows", e)
+        return False
+
+
 def sembunyikan(browser, tab=None) -> bool:
     """Pindahkan jendela ke luar layar. False bila gagal."""
     try:
@@ -210,7 +240,7 @@ def sembunyikan(browser, tab=None) -> bool:
         return True
     except Exception as e:
         logs.galat("menyembunyikan jendela Chrome", e)
-        return False
+        return _sembunyikan_win32(browser)  # CDP gagal (tab ditutup/timeout): pindahkan lewat Windows langsung
 
 
 def tampilkan(browser, tab=None, tetap_di_atas: bool = True) -> bool:

@@ -25,6 +25,7 @@ CAPTCHA_SELECTOR = (
     'or contains(@class,"secsdk-captcha")]'
 )
 INTERVAL = 5.0  # detik antar pemeriksaan
+INTERVAL_CAPTCHA = 1.0  # detik antar pemeriksaan selama captcha tampil
 # Captcha baru dianggap hilang setelah tak terlihat sekian kali beruntun: kesalahan sesaat (halaman
 # berpindah, CDP bentrok) juga terbaca "tidak terlihat" dan tidak boleh menyembunyikan jendela.
 HILANG_BERUNTUN = 2
@@ -105,7 +106,8 @@ class Pemantau:
                              self._batas_keluar)
 
     def _loop(self) -> None:
-        while not self._stop.wait(self._interval):
+        # selama captcha tampil, periksa rapat: jendela harus cepat hilang begitu captcha selesai
+        while not self._stop.wait(min(self._interval, INTERVAL_CAPTCHA) if self.tampil else self._interval):
             self.periksa()
 
     def periksa(self) -> None:
@@ -123,6 +125,8 @@ class Pemantau:
                     self._tak_terlihat += 1
                     if self._tak_terlihat >= HILANG_BERUNTUN:
                         self._hilang()
+                else:
+                    self._sembunyikan_bila_nyasar()
             except Exception as e:
                 logs.galat("pemantau captcha", e)
 
@@ -142,11 +146,22 @@ class Pemantau:
             f"Toko {self._sebutan}: proses ditahan. Selesaikan captcha di jendela Chrome yang muncul; "
             "setelah beres jendela disembunyikan lagi dan proses dilanjutkan.")
 
+    def _sembunyikan_bila_nyasar(self) -> None:
+        """Tanpa captcha, jendela Chrome tidak boleh terlihat di layar user: sembunyikan bila ternyata nyasar."""
+        nyasar = getattr(self._layar, "nyasar_di_layar", None)
+        if nyasar and nyasar(self._browser):
+            fokus = self._layar.jendela_aktif()
+            if self._layar.sembunyikan(self._browser):
+                self._layar.kembalikan_fokus(self._browser, fokus)
+
     def _hilang(self) -> None:
         captcha_log.catat_hilang(self._nama, self._sejak)
         metrik.catat("captcha", toko=self._nama, marketplace=self._sebutan, kejadian="hilang",
                      durasi=round(time.time() - self._sejak, 1) if self._sejak else None)
-        self._layar.sembunyikan(self._browser)
+        for _ in range(3):  # gagal sesaat (tab berganti, CDP timeout) jangan membiarkan jendela di layar user
+            if self._layar.sembunyikan(self._browser):
+                break
+            time.sleep(0.5)
         self._layar.kembalikan_fokus(self._browser, self._fokus_user)
         # baru di sini run boleh lanjut: bila lebih awal, tab bisa ditutup saat jendela sedang dipindahkan
         self.tampil = self.menyerah = False
