@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 from typing import Callable
 from urllib.parse import parse_qs, urlparse
 
-from . import logs
+from . import logs, macet
 from .config import ORDER_URL, PAGE_SIZE, STATUS_BELUM_BAYAR
 
 # Dipakai bila DrissionPage tidak memberi body request asli: body tab "pending" dari hasil sniff.
@@ -21,12 +22,65 @@ BODY_PENDING = {
 # run menggantung sampai penjaga macet mematikan Chrome (300 dtk, 3x per toko). Dengan AbortController
 # permintaan gagal cepat sebagai galat biasa dan ikut jalur ulang/tunggu captcha.
 BATAS_FETCH_MS = 45_000
-_FETCH_JS = (
-    "const ac=new AbortController();const t=setTimeout(()=>ac.abort()," + str(BATAS_FETCH_MS) + ");"
-    "return fetch(arguments[0],{method:'POST',credentials:'include',signal:ac.signal,"
-    "headers:{'content-type':'application/json','x-tt-oec-region':'ID'},"
-    "body:arguments[1]}).then(r=>r.json()).finally(()=>clearTimeout(t))"
+# Log 19-21 Des: fetch tunggal dengan batas 45 dtk (AbortController) + timeout run_js 60 dtk tetap menggantung
+# 300+ dtk sampai penjaga macet mematikan Chrome, 0 pengambilan berhasil. Jadi permintaan dimulai di halaman
+# tanpa ditunggu (hasil ditaruh di window.__fu) lalu dibaca berkala; tiap panggilan CDP dibatasi waktu keras
+# dari sisi Python (_dengan_batas), sehingga yang macet menjadi galat biasa dan masuk jalur ulang.
+_MULAI_JS = (
+    "window.__fu=null;const ac=new AbortController();const t=setTimeout(()=>ac.abort()," + str(BATAS_FETCH_MS) + ");"
+    "fetch(arguments[0],{method:'POST',credentials:'include',signal:ac.signal,"
+    "headers:{'content-type':'application/json','x-tt-oec-region':'ID'},body:arguments[1]})"
+    ".then(r=>r.json()).then(d=>{window.__fu={ok:d}},e=>{window.__fu={err:String(e)}})"
+    ".finally(()=>clearTimeout(t));return true"
 )
+_BACA_JS = "return window.__fu===undefined?{hilang:true}:window.__fu"
+BATAS_USIA_JAM = 72  # pesanan lebih tua dari ini tak mungkin masih belum bayar; menghentikan paginasi
+MAKS_HALAMAN = 300  # pengaman paginasi (15.000 pesanan); jauh di atas yang dibutuhkan dalam BATAS_USIA_JAM
+BATAS_CDP = 15.0  # detik keras per panggilan CDP singkat
+JEDA_BACA = 0.5
+
+
+class FetchMacet(RuntimeError):
+    """Panggilan ke Chrome tidak kembali dalam batas waktu keras (thread-nya ditinggalkan)."""
+
+
+def _dengan_batas(fungsi: Callable, detik: float):
+    """Jalankan `fungsi` di thread daemon; bila tak selesai dalam `detik`, lepaskan dan lempar FetchMacet.
+    Berbeda dari timeout DrissionPage, ini tidak bergantung pada Chrome/pustaka yang mau menjawab."""
+    hasil: dict = {}
+
+    def kerja():
+        try:
+            hasil["nilai"] = fungsi()
+        except BaseException as e:  # diteruskan ke pemanggil
+            hasil["galat"] = e
+
+    t = threading.Thread(target=kerja, name="fetch-tiktok", daemon=True)
+    t.start()
+    t.join(detik)
+    if t.is_alive():
+        raise FetchMacet(f"panggilan ke Chrome tidak kembali dalam {detik:.0f} detik")
+    if "galat" in hasil:
+        raise hasil["galat"]
+    return hasil.get("nilai")
+
+
+def _fetch_json(tab, url: str, body: dict):
+    """POST JSON dari konteks halaman. Total waktu dibatasi BATAS_FETCH_MS + 15 dtk, tiap langkah BATAS_CDP."""
+    _dengan_batas(lambda: tab.run_js(_MULAI_JS, url, json.dumps(body), timeout=BATAS_CDP), BATAS_CDP + 5)
+    akhir = time.monotonic() + BATAS_FETCH_MS / 1000 + 15
+    while True:
+        time.sleep(JEDA_BACA)
+        r = _dengan_batas(lambda: tab.run_js(_BACA_JS, timeout=BATAS_CDP), BATAS_CDP + 5)
+        if isinstance(r, dict):
+            if r.get("hilang"):
+                raise RuntimeError("halaman berpindah saat order/list diambil (hasil hilang)")
+            if "ok" in r:
+                return r["ok"]
+            if "err" in r:
+                raise RuntimeError(f"fetch order/list gagal: {r['err']}")
+        if time.monotonic() >= akhir:
+            raise FetchMacet("order/list tidak dijawab TikTok dalam batas waktu")
 
 
 class SesiHabis(RuntimeError):
@@ -102,19 +156,34 @@ def _ambil(tab) -> tuple[str, list[dict]]:
         raw = json.loads(raw)
     body = dict(raw) if isinstance(raw, dict) else dict(BODY_PENDING)
 
-    orders, offset = [], 0
-    while True:
+    orders, offset, terlihat = [], 0, set()
+    for ke in range(MAKS_HALAMAN):
         body.update({"offset": offset, "count": PAGE_SIZE})
-        data = tab.run_js(_FETCH_JS, url, json.dumps(body), timeout=BATAS_FETCH_MS / 1000 + 15)
+        data = _fetch_json(tab, url, body)
         if not isinstance(data, dict):
             raise RuntimeError(f"order/list gagal: respons bukan JSON objek ({_ringkas(data)})")
         if data.get("code") != 0:
             raise RuntimeError(f"order/list gagal: {_alasan(data)}")
         isi = data.get("data") or {}
         page = isi.get("main_orders") or []
-        orders += page
-        offset += len(page)
         total = isi.get("total_count")
+        waktu = [int(w) for o in page if str(w := (o.get("trade_order_module") or {}).get("create_time", "")).isdigit()]
+        waktu = [w // 1000 if w > 1e11 else w for w in waktu]
+        macet.detak()  # toko besar butuh puluhan halaman (>5 menit): ini kemajuan nyata, bukan macet
+        print(f"[fu] order/list halaman {ke + 1}: {len(page)} pesanan, offset {offset}, total {total}")
+        # Server yang mengabaikan offset mengembalikan halaman yang sama terus: tanpa ini loop tak pernah
+        # selesai dan tampak seperti Chrome macet (penjaga mematikan Chrome 300 dtk, 3x per toko).
+        baru = [o for o in page if o.get("main_order_id") not in terlihat]
+        terlihat.update(o.get("main_order_id") for o in page)
+        orders += baru
+        if page and not baru:
+            break
+        offset += len(page)
+        # Sejak 19 Des filter "belum bayar" di server tak lagi berlaku: daftar berisi SEMUA pesanan toko (ratusan
+        # ribu), urut dari yang terbaru. Memaginasi sampai habis tampak seperti Chrome macet. Pesanan belum
+        # bayar selalu baru (TikTok membatalkannya otomatis), jadi berhenti setelah melewati batas usia.
+        if waktu and min(waktu) < time.time() - BATAS_USIA_JAM * 3600:
+            break
         # Halaman > 1 selalu dicek: lanjut selama halaman terisi penuh / belum mencapai total / server bilang masih ada.
         if not page:
             break
@@ -122,6 +191,8 @@ def _ambil(tab) -> tuple[str, list[dict]]:
             break
         if total is None and len(page) < PAGE_SIZE and not isi.get("has_more"):
             break
+    else:
+        raise RuntimeError(f"order/list tidak berhenti setelah {MAKS_HALAMAN} halaman (paginasi tidak wajar)")
 
     hasil = []
     for o in orders:
