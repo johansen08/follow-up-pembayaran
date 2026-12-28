@@ -13,7 +13,7 @@ from typing import Callable
 from DrissionPage import Chromium
 
 from . import batas_pesanan, chat, jendela, logs, metrik, performa
-from .browser import opsi_browser, tunggu_port_bebas
+from .browser import buka_chromium, opsi_browser, tunggu_port_bebas
 from .captcha import PESAN_MENYERAH, Pemantau
 from .config import BASE_URL, JEDA_MAX, JEDA_MIN, NAMA_MARKETPLACE
 from .macet import Macet, PenjagaMacet
@@ -49,7 +49,7 @@ def _buka_browser(toko: Toko) -> Chromium:
     # Profil Chrome terpisah per toko supaya sesi/cookie toko lain tidak tercampur.
     co = jendela.siapkan_opsi(opsi_browser(toko.profile_dir))
     fokus_user = jendela.jendela_aktif()
-    browser = Chromium(co)
+    browser = buka_chromium(co, Chromium)
     tab = browser.latest_tab
     jendela.sembunyikan(browser, tab)  # argumen posisi diabaikan bila Chrome memulihkan jendela maximized
     jendela.kembalikan_fokus(browser, fokus_user)

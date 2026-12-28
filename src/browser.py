@@ -2,17 +2,24 @@
 
 from __future__ import annotations
 
+import json
 import os
 import socket
 import threading
 import time
+import urllib.request
 from pathlib import Path
 
-from DrissionPage import ChromiumOptions
+import psutil
+import websocket
+from DrissionPage import Chromium, ChromiumOptions
+from DrissionPage._base.driver import BrowserDriver
+from DrissionPage.errors import BrowserConnectError, PageDisconnectedError
 
 from . import logs
 from .config import LOCAL_PORT
 from .jendela import ARGUMEN_TETAP_AKTIF
+from .macet import matikan_proses
 
 # Setara Playwright: launch(channel="chrome", headless=False, args=['--force-device-scale-factor=0.8'])
 SKALA_TAMPILAN = "--force-device-scale-factor=0.8"
@@ -79,6 +86,52 @@ def tunggu_port_bebas(alamat, batas: float = BATAS_PORT_BEBAS) -> bool:
             return False
         time.sleep(0.25)
     return True
+
+
+def buang_chrome(alamat: str) -> None:
+    """Tutup Chrome bot di `alamat` dan hapus sambungannya dari cache DrissionPage.
+
+    DrissionPage 4.1 menyimpan sambungan per id Chrome dan tidak membuang yang sudah putus. Selama Chrome
+    itu masih hidup, setiap Chromium() berikutnya di port yang sama memakai sambungan mati tersebut."""
+    port = int(alamat.rpartition(":")[2])
+    if not _port_terpakai(port):
+        return
+    try:  # tanpa proxy: alamat lokal
+        buka = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+        with buka(f"http://{alamat}/json/version", timeout=5) as r:
+            url = json.load(r)["webSocketDebuggerUrl"]
+        ident = url.rsplit("/", 1)[-1]
+        BrowserDriver.BROWSERS.pop(ident, None)
+        Chromium._BROWSERS.pop(ident, None)
+        ws = websocket.create_connection(url, timeout=5, suppress_origin=True)
+        try:
+            ws.send(json.dumps({"id": 1, "method": "Browser.close"}))
+            ws.recv()
+        finally:
+            ws.close()
+    except Exception as e:  # Chrome tidak menjawab: dimatikan paksa di bawah
+        logs.log.warning("Chrome bot %s tidak bisa ditutup baik-baik: %r", alamat, e)
+    if tunggu_port_bebas(alamat, 5):
+        return
+    for c in psutil.net_connections("tcp"):
+        if c.status == psutil.CONN_LISTEN and c.laddr.port == port and c.pid:
+            matikan_proses(c.pid)
+    tunggu_port_bebas(alamat, 5)
+
+
+def buka_chromium(co, buat=Chromium):
+    """`buat(co)` yang sambungannya terbukti hidup. Bila putus, Chrome di port itu dibuang dan dicoba sekali
+    lagi; kegagalan kedua pun dibersihkan supaya toko berikutnya di port yang sama mulai dari Chrome baru."""
+    for ke in (1, 2):
+        try:
+            br = buat(co)
+            br.latest_tab  # objek lama dari cache baru ketahuan mati saat dipakai
+            return br
+        except (PageDisconnectedError, BrowserConnectError, AttributeError) as e:  # AttributeError: objek setengah jadi
+            logs.log.warning("sambungan ke Chrome %s gagal (percobaan %d/2): %r", co.address, ke, e)
+            buang_chrome(co.address)
+            if ke == 2:
+                raise
 
 
 def lokasi_chrome() -> str | None:
