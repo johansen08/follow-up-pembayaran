@@ -100,7 +100,7 @@ class _Tee:
 
 def _bersihkan_lama() -> None:
     batas = time.time() - HARI_SIMPAN * 86400
-    for f in LOG_DIR.glob("fu-*.log"):
+    for f in [*LOG_DIR.glob("fu-*.log"), *LOG_DIR.glob("diagnostik/*.jpg")]:
         try:
             if f.stat().st_mtime < batas:
                 f.unlink()

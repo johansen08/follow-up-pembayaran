@@ -180,7 +180,7 @@ def selesai_order(hasil: str, **tambahan) -> dict | None:
             **r.catatan, **tambahan,
         }
         data.setdefault("mode", "kirim")
-        anomali = _nilai_anomali(f"{data.get('marketplace', '')}:{data['mode']}", durasi)
+        anomali = _nilai_anomali(kunci_anomali(data), durasi)
         if anomali:
             data["anomali"] = anomali
             _peringatkan(data)
@@ -192,6 +192,13 @@ def selesai_order(hasil: str, **tambahan) -> dict | None:
         except Exception:
             pass
         return None
+
+
+def kunci_anomali(data: dict) -> str:
+    """Kelompok pembanding. Pesanan Shopee yang memuat tab sendiri (ada fase tab_baru) ~30 dtk lebih lama
+    daripada yang memakai tab siap, jadi punya patokan terpisah."""
+    kunci = f"{data.get('marketplace', '')}:{data.get('mode', 'kirim')}"
+    return kunci + (":tab_baru" if "tab_baru" in (data.get("fase") or {}) else "")
 
 
 def _nilai_anomali(kunci: str, durasi: float) -> dict | None:
@@ -224,7 +231,7 @@ def _seed_dari_berkas() -> None:
             except ValueError:
                 continue
             if d.get("jenis") == "order" and not d.get("anomali") and isinstance(d.get("durasi"), (int, float)):
-                _riwayat[f"{d.get('marketplace', '')}:{d.get('mode', 'kirim')}"].append(d["durasi"])
+                _riwayat[kunci_anomali(d)].append(d["durasi"])
     except Exception:
         pass
 

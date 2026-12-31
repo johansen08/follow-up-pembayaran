@@ -8,7 +8,7 @@ import time
 from typing import Callable
 from urllib.parse import parse_qs, urlparse
 
-from . import logs, macet
+from . import logs, macet, metrik
 from .config import ORDER_URL, PAGE_SIZE, STATUS_BELUM_BAYAR
 
 # Dipakai bila DrissionPage tidak memberi body request asli: body tab "pending" dari hasil sniff.
@@ -137,6 +137,30 @@ def ambil_pesanan_belum_bayar(tab, percobaan: int = 3,
             ke += 1
 
 
+def _belum_bayar(o: dict) -> bool:
+    return STATUS_BELUM_BAYAR in {s["main_order_status"] for s in o.get("order_status_module", [])}
+
+
+def _waktu_buat(o: dict) -> int | None:
+    """Waktu pesanan dibuat dalam detik epoch (server bisa memberi milidetik)."""
+    w = str((o.get("trade_order_module") or {}).get("create_time", ""))
+    if not w.isdigit():
+        return None
+    return int(w) // 1000 if int(w) > 1e11 else int(w)
+
+
+def _catat_usia(temuan: list[tuple[int, int | None]], halaman: int, sekarang: float) -> None:
+    """Bahan untuk menurunkan BATAS_USIA_JAM: seberapa tua pesanan belum bayar tertua, dan di halaman berapa
+    yang terakhir ditemukan. `temuan` = (halaman, waktu dibuat) tiap pesanan belum bayar."""
+    waktu = [w for _, w in temuan if w]
+    jam = round((sekarang - min(waktu)) / 3600, 1) if waktu else None
+    terakhir = max((h for h, _ in temuan), default=0)
+    metrik.catat("usia_belum_bayar", **metrik.konteks(), jam=jam, halaman_terakhir=terakhir, halaman=halaman,
+                 jumlah=len(temuan))
+    if jam is not None:
+        print(f"[fu] pesanan belum bayar tertua {jam} jam; yang terakhir di halaman {terakhir} dari {halaman}")
+
+
 def _ambil(tab) -> tuple[str, list[dict]]:
     """Return (seller_id, daftar pesanan belum bayar). Tangkap request order/list pertama dari halaman
     (agar parameter URL ikut), lalu paginasi dengan fetch di konteks halaman."""
@@ -156,7 +180,7 @@ def _ambil(tab) -> tuple[str, list[dict]]:
         raw = json.loads(raw)
     body = dict(raw) if isinstance(raw, dict) else dict(BODY_PENDING)
 
-    orders, offset, terlihat = [], 0, set()
+    orders, offset, terlihat, temuan = [], 0, set(), []
     for ke in range(MAKS_HALAMAN):
         body.update({"offset": offset, "count": PAGE_SIZE})
         data = _fetch_json(tab, url, body)
@@ -167,8 +191,7 @@ def _ambil(tab) -> tuple[str, list[dict]]:
         isi = data.get("data") or {}
         page = isi.get("main_orders") or []
         total = isi.get("total_count")
-        waktu = [int(w) for o in page if str(w := (o.get("trade_order_module") or {}).get("create_time", "")).isdigit()]
-        waktu = [w // 1000 if w > 1e11 else w for w in waktu]
+        waktu = [w for o in page if (w := _waktu_buat(o))]
         macet.detak()  # toko besar butuh puluhan halaman (>5 menit): ini kemajuan nyata, bukan macet
         print(f"[fu] order/list halaman {ke + 1}: {len(page)} pesanan, offset {offset}, total {total}")
         # Server yang mengabaikan offset mengembalikan halaman yang sama terus: tanpa ini loop tak pernah
@@ -176,6 +199,7 @@ def _ambil(tab) -> tuple[str, list[dict]]:
         baru = [o for o in page if o.get("main_order_id") not in terlihat]
         terlihat.update(o.get("main_order_id") for o in page)
         orders += baru
+        temuan += [(ke + 1, _waktu_buat(o)) for o in baru if _belum_bayar(o)]
         if page and not baru:
             break
         offset += len(page)
@@ -194,10 +218,10 @@ def _ambil(tab) -> tuple[str, list[dict]]:
     else:
         raise RuntimeError(f"order/list tidak berhenti setelah {MAKS_HALAMAN} halaman (paginasi tidak wajar)")
 
+    _catat_usia(temuan, ke + 1, time.time())
     hasil = []
     for o in orders:
-        status = {s["main_order_status"] for s in o.get("order_status_module", [])}
-        if STATUS_BELUM_BAYAR not in status:
+        if not _belum_bayar(o):
             continue
         hasil.append({
             "order_id": o["main_order_id"],

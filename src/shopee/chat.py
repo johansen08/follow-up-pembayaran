@@ -441,6 +441,7 @@ def _periksa(tab, sadap: Penyadap, pesanan: dict, pesan: str, sudah_dimuat: bool
     with metrik.fase("cari_input"):
         box = _cari_input(tab, batas.kotak)
     if not box:
+        _diagnosa_kotak(tab, pesanan)
         raise Ditolak("kotak input chat tidak ditemukan")
     with metrik.fase("tunggu_header"):
         header_cocok = _tunggu_header(box, pesanan["pembeli"], batas.header)
@@ -454,6 +455,20 @@ def _periksa(tab, sadap: Penyadap, pesanan: dict, pesan: str, sudah_dimuat: bool
     if not riwayat_cukup(riwayat, pesanan, sekarang):
         raise Ditolak("riwayat chat terlalu panjang, tidak bisa memastikan pesan belum pernah dikirim")
     return PERLU_KIRIM, box, percakapan
+
+
+def _diagnosa_kotak(tab, pesanan: dict) -> None:
+    """Penyebab kotak chat tidak muncul belum diketahui: simpan URL + tangkapan layar di data/log (lokal saja,
+    ikut terhapus seperti log harian). Kegagalan di sini tidak boleh mengubah hasil pesanan."""
+    try:
+        folder = logs.LOG_DIR / "diagnostik"
+        nama = f"kotak-chat-{pesanan['order_id']}-{time.strftime('%Y%m%d-%H%M%S')}.jpg"
+        folder.mkdir(parents=True, exist_ok=True)
+        logs.log.warning("kotak chat tidak ditemukan: pesanan %s, url %s, gambar %s", pesanan["order_id"],
+                         tab.url, folder / nama)
+        tab.get_screenshot(path=str(folder), name=nama)
+    except Exception as e:
+        logs.galat("diagnostik kotak chat", e)
 
 
 def _buka(browser, hanya_baca: bool):

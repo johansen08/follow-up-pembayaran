@@ -73,6 +73,15 @@ return JSON.stringify({
 """
 
 
+# Riwayat lama dimuat bertahap: gulir ke atas memicu pemuatan, gulir ke bawah mengembalikan pesan terbaru.
+_JS_GULIR = r"""
+const root = document.querySelector('[data-log_page_name="im_message"]');
+if (root) for (const e of [root, ...root.querySelectorAll('*')])
+  if (e.scrollHeight > e.clientHeight) e.scrollTop = arguments[0] ? 0 : e.scrollHeight;
+"""
+BATAS_RIWAYAT_LAMA = 10.0  # detik menunggu penanda awal riwayat
+
+
 def baca_state(tab, oid: str) -> dict:
     return json.loads(tab.run_js(_JS_STATE, oid))
 
@@ -166,6 +175,22 @@ def riwayat_termuat(tab, min_s: float = 3.0, stabil_s: float = 2.5, maks_s: floa
             return False
 
 
+def _muat_riwayat_lama(tab, pesanan: dict, pesan: str, state: dict) -> dict:
+    """Gulir ke atas sampai penanda awal riwayat muncul, pesan kita ditemukan, halaman berpindah percakapan, atau
+    batas waktu. Tiap pembacaan diperiksa. Return state terakhir; keputusan tetap di pemanggil."""
+    batas = time.monotonic() + BATAS_RIWAYAT_LAMA
+    try:
+        while time.monotonic() < batas:
+            tab.run_js(_JS_GULIR, True)
+            time.sleep(0.5)
+            state = baca_state(tab, pesanan["order_id"])
+            if state.get("riwayat_lengkap") or pesan_kita_ada(state, pesan) or identitas_cocok(state, pesanan):
+                break
+    finally:
+        tab.run_js(_JS_GULIR, False)
+    return state
+
+
 def _periksa(tab, pesanan: dict, pesan: str, siap: bool = False):
     """`siap` = tab sudah dimuat dan diverifikasi di dalam jeda: riwayatnya hanya perlu dipastikan masih stabil,
     sedangkan identitas dan 'pesan sudah ada' tetap dibaca ulang di bawah. Return (kotak input, pesan sudah ada di percakapan). Kotak None bila input tidak ditemukan atau
@@ -194,9 +219,20 @@ def _periksa(tab, pesanan: dict, pesan: str, siap: bool = False):
     alasan = identitas_cocok(state, pesanan)  # halaman bisa berpindah percakapan saat memuat
     if alasan:
         print(f"   ! halaman berubah selama memuat ({alasan}), tidak dikirim")
+        metrik.tandai(alasan_gagal=f"halaman berubah selama memuat: {alasan}")
         return None, False
     if pesan_kita_ada(state, pesan):
         return box, True
+    if not state.get("riwayat_lengkap"):
+        with metrik.fase("muat_riwayat_lama"):
+            state = _muat_riwayat_lama(tab, pesanan, pesan, state)
+        alasan = identitas_cocok(state, pesanan)
+        if alasan:
+            print(f"   ! halaman berubah selama memuat ({alasan}), tidak dikirim")
+            metrik.tandai(alasan_gagal=f"halaman berubah selama memuat: {alasan}")
+            return None, False
+        if pesan_kita_ada(state, pesan):
+            return box, True
     if not state.get("riwayat_lengkap"):
         print("   ! riwayat lama belum termuat penuh, tidak bisa memastikan pesan belum pernah dikirim, tidak dikirim")
         metrik.tandai(alasan_gagal="riwayat lama belum termuat penuh")

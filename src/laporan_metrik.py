@@ -93,11 +93,11 @@ def deteksi_anomali(orders: list[dict]) -> list[dict]:
     ditulis saat berjalan memakai jendela bergulir dan ikut dihitung."""
     per = defaultdict(list)
     for d in orders:
-        per[(d.get("marketplace"), d.get("mode", "kirim"))].append(d["durasi"])
+        per[metrik.kunci_anomali(d)].append(d["durasi"])
     median = {k: statistics.median(v) for k, v in per.items() if len(v) >= 8}
     hasil = []
     for d in orders:
-        m = median.get((d.get("marketplace"), d.get("mode", "kirim")))
+        m = median.get(metrik.kunci_anomali(d))
         if d.get("anomali") or (m and d["durasi"] > FAKTOR_ANOMALI * m and d["durasi"] - m >= SELISIH_MIN):
             hasil.append({**d, "_median": m})
     return sorted(hasil, key=lambda d: -d["durasi"])
